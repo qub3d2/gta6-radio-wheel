@@ -487,6 +487,10 @@ void snapshotSlots(unsigned char* e) {
     std::string now = "resolved [" + reqText(res) + "] | +0x428 [" + reqText(a) + "] | +0x4F0 [" + reqText(b) +
                       "] | +0x580 [" + reqText(c) + "] | list n=" + std::to_string(n) + " " + listText +
                       "| current st " + std::to_string(stationNumber(*reinterpret_cast<uint64_t*>(e + 0x1C0)));
+    char more[160];
+    snprintf(more, sizeof more, " | emitter %p on %d onreq %d state %d | index %d", static_cast<void*>(e), e[0x3D7],
+             *reinterpret_cast<int32_t*>(e + 0x200), *reinterpret_cast<int32_t*>(e + 0x38C), stationIndex());
+    now += more;
     if (now != last) {
         last = now;
         logf("slots: %s", now.c_str());
