@@ -24,9 +24,10 @@ inline std::string be32(uint32_t v) {
 // How much of the pixel at distance d from the edge (negative: inside) is covered.
 inline float edge(float d) { return (std::min)((std::max)(0.5f - d, 0.0f), 1.0f); }
 
-inline bool writeRing(const std::string& path, bool round, uint32_t rgb) {
+// inner: the hole's half-width, of 79 for the ring's own.
+inline bool writeRing(const std::string& path, bool round, uint32_t rgb, float inner) {
     const int n = 160;
-    const float c = n / 2.0f;
+    const float c = n / 2.0f, corner = inner * 14 / 72;  // the logo's own rounding
     // distance to a circle, or to a square with rounded corners, of half-width h
     auto dist = [&](float x, float y, float h, float corner) {
         if (round) return std::sqrt(x * x + y * y) - h;
@@ -39,7 +40,7 @@ inline bool writeRing(const std::string& path, bool round, uint32_t rgb) {
         raw += '\0';
         for (int x = 0; x < n; ++x) {
             float px = x + 0.5f - c, py = y + 0.5f - c;
-            float a = edge(dist(px, py, 79, 20)) - edge(dist(px, py, 72, 14));
+            float a = edge(dist(px, py, 79, corner + 79 - inner)) - edge(dist(px, py, inner, corner));
             raw += static_cast<char>(rgb >> 16);
             raw += static_cast<char>(rgb >> 8);
             raw += static_cast<char>(rgb);

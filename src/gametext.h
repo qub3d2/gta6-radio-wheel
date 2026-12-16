@@ -1,5 +1,5 @@
-// Lines of text in the game's own font. The overlay only draws Segoe UI, so a line is rendered once with GDI+ (white
-// with the game's black outline, at the size it is shown) to RadioWheel\text\*.png and drawn as an image.
+// Lines of text in the game's own font. The overlay only draws Segoe UI, so a line is rendered once with GDI+ (by
+// default white with the game's black outline, at the size it is shown) to RadioWheel\text\*.png and drawn as an image.
 // The font, RadioWheel\font.ttf, comes from tools/extract_font.py.
 #pragma once
 #include <windows.h>
@@ -70,7 +70,8 @@ inline bool pngSize(const std::string& path, int* w, int* h) {
 }
 
 // The line `em` pixels high, shrunk to `room` pixels wide if it is longer. `dir` holds font.ttf and gets text\.
-inline TextImage renderText(const std::string& dir, const std::string& utf8, int em, int room) {
+inline TextImage renderText(const std::string& dir, const std::string& utf8, int em, int room, uint32_t rgb,
+                            bool outline) {
     using namespace Gdiplus;
     TextImage r;
     const std::wstring t = widen(utf8), font = widen(dir + "font.ttf");
@@ -78,8 +79,9 @@ inline TextImage renderText(const std::string& dir, const std::string& utf8, int
     if (t.empty() || em < 6) return r;
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
-    char name[64];
-    snprintf(name, sizeof name, "text\\%016llx_%d_%d.png", static_cast<unsigned long long>(hash), em, room);
+    char name[80];
+    snprintf(name, sizeof name, "text\\%016llx_%d_%d_%06X%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
+             outline ? "" : "n");
     if (pngSize(dir + name, &r.w, &r.h)) {
         r.path = dir + name;
         return r;
@@ -119,11 +121,12 @@ inline TextImage renderText(const std::string& dir, const std::string& utf8, int
                 g.SetSmoothingMode(SmoothingModeAntiAlias);
                 g.SetPixelOffsetMode(PixelOffsetModeHalf);
                 g.TranslateTransform(pad - box.X, static_cast<float>(pad));
-                Pen pen(Color(255, 0, 0, 0), size * 0.11f);
+                const BYTE edgeTone = (rgb >> 16 & 255) + (rgb >> 8 & 255) + (rgb & 255) < 200 ? 255 : 0;  // white around dark text
+                Pen pen(Color(255, edgeTone, edgeTone, edgeTone), size * 0.11f);
                 pen.SetLineJoin(LineJoinRound);
-                g.DrawPath(&pen, &path);
-                SolidBrush white(Color(255, 255, 255, 255));
-                g.FillPath(&white, &path);
+                if (outline) g.DrawPath(&pen, &path);
+                SolidBrush fill(Color(255, static_cast<BYTE>(rgb >> 16), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb)));
+                g.FillPath(&fill, &path);
                 g.Flush();
                 static const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
                 CreateDirectoryA((dir + "text").c_str(), nullptr);

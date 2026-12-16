@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <string>
 
+#include "../src/settings.h"
+
 extern "C" {
 struct MenyooPluginInfo {
     uint32_t api_version;
@@ -32,15 +34,6 @@ namespace {
 const MenyooPluginApi* g_api;
 std::string g_ini;
 
-struct Toggle {
-    const char *key, *on, *off, *label, *about;
-} const kToggles[] = {
-    {"LogoShape", "round", "square", "Round Logos", "On: round logos. Off: square logos."},
-    {"LogoColor", "color", "bw", "Color Logos", "On: logos in color. Off: black and white."},
-    {"StationCase", "caps", "normal", "Station Name in Caps", "On: STATION NAME. Off: Station Name."},
-    {"TitleCase", "caps", "normal", "Song Title in Caps", "On: SONG TITLE. Off: Song Title."},
-    {"ArtistCase", "caps", "normal", "Artist in Caps", "On: ARTIST. Off: Artist."},
-};
 const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
 
@@ -55,13 +48,28 @@ void set(const char* key, const std::string& value) {
         g_api->notify("Radio Wheel", "Not saved", "RadioWheel.ini could not be written.");
 }
 
-void onToggle(bool on, uintptr_t i) { set(kToggles[i].key, on ? kToggles[i].on : kToggles[i].off); }
+void onSwitch(bool on, uintptr_t i) { set(kSwitch[i].key, on ? kSwitch[i].on : kSwitch[i].off); }
 
-void onColor(uintptr_t i) {
+void onNumber(float v, uintptr_t i) { set(kNumber[i].key, std::to_string(static_cast<int>(v + 0.5f))); }
+
+void setColor(const char* key, const char* title, uintptr_t i) {
     std::string c = kColors[i];
     c[0] = static_cast<char>(c[0] + 32);
-    set("RingColor", c);
-    g_api->notify("Radio Wheel", "Ring Color", kColors[i]);
+    set(key, c);
+    g_api->notify("Radio Wheel", title, kColors[i]);
+}
+void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
+void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
+
+// Menyoo has no way to change what its switches and sliders show, short of loading the plugin again.
+void onReset(uintptr_t) {
+    for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
+    for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
+    set("RingColor", "blue");
+    set("TextColor", "white");
+    set("MouseScale", "1.0");
+    set("Key", "Z");
+    g_api->notify("Radio Wheel", "Defaults restored", "Use Reload Plugins to refresh this page.");
 }
 
 void onKey(uintptr_t i) {
@@ -92,22 +100,45 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         api->log(2, ("Radio Wheel: no " + g_ini).c_str());
         return -2;
     }
-    if (info) *info = {2, "Radio Wheel", "1.0", "local", "Settings for the radio wheel"};
+    if (info) *info = {2, "Radio Wheel", "1.1", "local", "Settings for the radio wheel"};
 
     uint32_t menu = api->register_submenu("Radio Wheel", "Logos, ring color, text and key of the radio wheel");
     if (!menu) return -3;
-    for (uintptr_t i = 0; i < sizeof kToggles / sizeof *kToggles; ++i) {
-        const Toggle& t = kToggles[i];
-        api->add_toggle(menu, t.label, t.about, _stricmp(get(t.key, t.on).c_str(), t.off) != 0, onToggle, i);
+    const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
+                                           {"Ring", "The ring around the selected station"},
+                                           {"Text", "The station, song and artist in the middle"},
+                                           {"Wheel", "Size, position, background, slow motion, key and mouse"}};
+    uint32_t pages[kPages];
+    for (int p = 0; p < kPages; ++p)
+        if (!(pages[p] = api->register_child_submenu(menu, titles[p][0], titles[p][1]))) return -3;
+    for (uintptr_t i = 0; i < kSwitches; ++i) {
+        const Switch& w = kSwitch[i];
+        const std::string v = get(w.key, "");
+        const bool on = _stricmp(v.c_str(), w.on) == 0 || (w.def && _stricmp(v.c_str(), w.off) != 0);
+        api->add_toggle(pages[w.page], w.label, w.about, on, onSwitch, i);
+    }
+    for (uintptr_t i = 0; i < kNumbers; ++i) {
+        const Number& n = kNumber[i];
+        const std::string t = get(n.key, "");
+        char* end = nullptr;
+        double v = strtod(t.c_str(), &end);
+        if (end == t.c_str()) v = n.def;
+        v = v < n.min ? n.min : v > n.max ? n.max : v;
+        api->add_slider(pages[n.page], n.label, n.about, static_cast<float>(v), static_cast<float>(n.min),
+                        static_cast<float>(n.max), static_cast<float>(n.step), onNumber, i);
     }
     float scale = static_cast<float>(atof(get("MouseScale", "1.0").c_str()));
-    api->add_slider(menu, "Mouse Speed", "How far the mouse moves the selection on the wheel", scale > 0 ? scale : 1.0f, 0.2f,
-                    5.0f, 0.1f, onMouse, 0);
-    if (uint32_t colors = api->register_child_submenu(menu, "Ring Color", "The ring around the selected station"))
+    api->add_slider(pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel",
+                    scale > 0 ? scale : 1.0f, 0.2f, 5.0f, 0.1f, onMouse, 0);
+    if (uint32_t colors = api->register_child_submenu(pages[kRing], "Ring Color", "The color of the ring"))
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
-            api->add_action(colors, kColors[i], "Use this ring color", onColor, i);
-    if (uint32_t keys = api->register_child_submenu(menu, "Wheel Key", "The key to hold to open the wheel"))
+            api->add_action(colors, kColors[i], "Use this ring color", onRingColor, i);
+    if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text"))
+        for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
+            api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
+    if (uint32_t keys = api->register_child_submenu(pages[kWheel], "Wheel Key", "The key to hold to open the wheel"))
         for (uintptr_t i = 0; i < sizeof kKeys / sizeof *kKeys; ++i)
             api->add_action(keys, kKeys[i], "Hold this key to open the wheel", onKey, i);
+    api->add_action(menu, "Reset to Defaults", "Puts every radio wheel setting back, the key included", onReset, 0);
     return 0;
 }
