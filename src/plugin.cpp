@@ -113,6 +113,8 @@ void loadSettings() {
     }
     if (iniGet("RadioWheel", "LogoShape", "").empty()) iniSet("RadioWheel", "LogoShape", "round");  // or square
     if (iniGet("RadioWheel", "RingColor", "").empty()) iniSet("RadioWheel", "RingColor", "blue");  // a name or RRGGBB
+    for (const char* line : {"StationCase", "TitleCase", "ArtistCase"})
+        if (iniGet("RadioWheel", line, "").empty()) iniSet("RadioWheel", line, "caps");  // or normal
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
@@ -1840,6 +1842,7 @@ struct Slot {
 
 bool g_round = true;  // LogoShape: round or square
 uint32_t g_ringRgb = 0x2B70C2;  // RingColor
+bool g_stationCaps = true, g_titleCaps = true, g_artistCaps = true;  // StationCase, TitleCase, ArtistCase
 int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
 
 float windowAspect() {  // width / height of the game window
@@ -1982,8 +1985,8 @@ const Song& songOn(int station) {
     if (number > 1) {
         char buf[256];
         std::string n = std::to_string(number);
-        if (gameTextRaw(textHash(n + "S"), buf, sizeof buf, true)) song.title = upper(buf);
-        if (gameTextRaw(textHash(n + "A"), buf, sizeof buf, true)) song.artist = upper(buf);
+        if (gameTextRaw(textHash(n + "S"), buf, sizeof buf, true)) song.title = buf;
+        if (gameTextRaw(textHash(n + "A"), buf, sizeof buf, true)) song.artist = buf;
     }
     logf("song: station %d number %u \"%s\" / \"%s\"", station + 1, number, song.title.c_str(), song.artist.c_str());
     return song;
@@ -2033,6 +2036,10 @@ void loadLook() {
         wrong = color;
     }
     g_texRing = ringTexture(g_round);
+    auto caps = [](const char* line) { return _stricmp(iniGet("RadioWheel", line, "caps").c_str(), "normal") != 0; };
+    g_stationCaps = caps("StationCase");
+    g_titleCaps = caps("TitleCase");
+    g_artistCaps = caps("ArtistCase");
     g_texOffRing = ringTexture(true);  // the cancel sign is round in both looks
     g_texOff = createTexture((dir + "off.png").c_str());
 }
@@ -2119,9 +2126,13 @@ void drawWheel(const std::vector<Slot>& slots, int sel) {
     const Slot& s = slots[sel];
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
-    std::vector<std::string> lines{upper((s.station == kOff ? offLabel() : s.label).c_str())};
-    if (!song.title.empty()) lines.push_back(song.title);
-    if (!song.artist.empty()) lines.push_back(song.artist);
+    std::vector<std::string> lines;
+    auto add = [&](const std::string& t, bool caps) {
+        if (!t.empty()) lines.push_back(caps ? upper(t.c_str()) : t);
+    };
+    add(s.station == kOff ? offLabel() : s.label, g_stationCaps);
+    add(song.title, g_titleCaps);
+    add(song.artist, g_artistCaps);
     const float step = 0.037f, room = 2 * (R - selH / 2) - 0.03f;
     float y = cy - step * (lines.size() - 1) / 2;
     for (auto& t : lines) {
