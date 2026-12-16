@@ -183,15 +183,42 @@ Leave `Trace` at 0. Its other values are slow diagnostics from when the radio co
 
 ## To do
 
+**Stations**
+
+- [ ] Support all of the game's hidden radio stations
+- [ ] Support custom radio stations that play your own music
+- [ ] Favorites, and hiding or reordering stations
+
+**Songs and podcasts**
+
+- [ ] Optional seek bar for songs on normal radio stations
+- [ ] Skip to the next or previous song, on stations where the game allows it
+- [ ] Remember where you stopped in each podcast after restarting the game
+- [ ] Mark podcast episodes you've finished
+
+**Controls**
+
 - [ ] Finish testing the controller combo and the On Demand buttons in game
 - [ ] Previous episode on the controller
-- [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
+- [ ] Choose your own controller combo and On Demand keys
+- [ ] Quick tap of the wheel key to go back to the last station
+- [ ] Radio volume on the wheel
+
+**Look**
+
 - [ ] An easier way to get logos, without naming them by hand
-- [ ] Support for other game builds
+- [ ] Ring color that matches the selected station's logo
+- [ ] Saved looks to switch between, including a GTA V preset
+
+**Compatibility and code**
+
+- [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
+- [ ] Support other game builds
 - [ ] Test on other compatibility layers
-- [ ] Favorites, and hiding or reordering stations
 - [ ] Remove the old `Trace` diagnostics from the plugin
 - [ ] Put the test program, which runs the plugin against a simulated game, in the repository
+
+Have an idea or found a bug? [Open an issue](../../issues).
 
 ## Build it yourself
 
