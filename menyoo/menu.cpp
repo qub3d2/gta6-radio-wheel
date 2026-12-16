@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "../src/settings.h"
 
@@ -58,6 +59,10 @@ void setColor(const char* key, const char* title, uintptr_t i) {
     set(key, c);
     g_api->notify("Radio Wheel", title, kColors[i]);
 }
+void onRingLogo(uintptr_t) {
+    set("RingColor", "logo");
+    g_api->notify("Radio Wheel", "Ring Color", "Match the Logo");
+}
 void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
 void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
 
@@ -67,9 +72,19 @@ void onReset(uintptr_t) {
     for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
     set("RingColor", "blue");
     set("TextColor", "white");
+    set("Font", "game");
     set("MouseScale", "1.0");
     set("Key", "Z");
     g_api->notify("Radio Wheel", "Defaults restored", "Use Reload Plugins to refresh this page.");
+}
+
+// The game's own, some that come with Windows, and the files in RadioWheel\fonts.
+std::vector<std::string> g_fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia",
+                                    "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
+
+void onFont(uintptr_t i) {
+    set("Font", g_fonts[i]);
+    g_api->notify("Radio Wheel", "Font", i ? g_fonts[i].c_str() : "The game's font");
 }
 
 void onKey(uintptr_t i) {
@@ -100,7 +115,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         api->log(2, ("Radio Wheel: no " + g_ini).c_str());
         return -2;
     }
-    if (info) *info = {2, "Radio Wheel", "1.1", "local", "Settings for the radio wheel"};
+    if (info) *info = {2, "Radio Wheel", "1.2", "local", "Settings for the radio wheel"};
 
     uint32_t menu = api->register_submenu("Radio Wheel", "Logos, ring color, text and key of the radio wheel");
     if (!menu) return -3;
@@ -130,9 +145,20 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     float scale = static_cast<float>(atof(get("MouseScale", "1.0").c_str()));
     api->add_slider(pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel",
                     scale > 0 ? scale : 1.0f, 0.2f, 5.0f, 0.1f, onMouse, 0);
-    if (uint32_t colors = api->register_child_submenu(pages[kRing], "Ring Color", "The color of the ring"))
+    if (uint32_t colors = api->register_child_submenu(pages[kRing], "Ring Color", "The color of the ring")) {
+        api->add_action(colors, "Match the Logo", "The main color of the selected station's logo", onRingLogo, 0);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this ring color", onRingColor, i);
+    }
+    if (uint32_t fonts = api->register_child_submenu(pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts")) {
+        WIN32_FIND_DATAA d;
+        const std::string dir = g_ini.substr(0, g_ini.size() - 4) + "\\fonts\\*.ttf";
+        HANDLE f = FindFirstFileA(dir.c_str(), &d);
+        for (BOOL more = f != INVALID_HANDLE_VALUE; more && g_fonts.size() < 100; more = FindNextFileA(f, &d)) g_fonts.push_back(d.cFileName);
+        if (f != INVALID_HANDLE_VALUE) FindClose(f);
+        for (uintptr_t i = 0; i < g_fonts.size(); ++i)
+            api->add_action(fonts, i ? g_fonts[i].c_str() : "Game Font", "Use this font on the wheel", onFont, i);
+    }
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text"))
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);

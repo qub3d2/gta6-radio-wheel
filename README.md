@@ -12,7 +12,8 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
-- **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown.
+- **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
+- **Quick tap** of the wheel key to go back to the last station.
 - **In vehicles and on foot**, while you listen on headphones.
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
@@ -50,6 +51,7 @@ The Thrillbilly and black and white screenshots were taken during development, s
 | Open the wheel | Hold **Z** | Hold **LB**, then hold **D-pad Left** |
 | Choose | Move the mouse | Right stick |
 | Switch to it | Let go of Z | Let go |
+| Back to the last station | Tap Z | Tap D-pad Left while holding LB |
 | Radio / On Demand | Mouse wheel | Click the right stick |
 | Next episode | Space | Y |
 | Previous episode | Ctrl | - |
@@ -139,14 +141,15 @@ To go back to the original settings, choose **Reset to Defaults** at the bottom 
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `RingColor` | `blue` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, or a code like `FF5FA8` | Color of the ring around the selected station |
+| `RingColor` | `blue` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `logo` | Color of the ring around the selected station. `logo`: the main color of that station's logo |
 | `RingThickness` | 100 | 0 to 300 | How thick the ring is. 0: no ring |
 
 ### Text
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `TextColor` | `white` | Same as `RingColor` | Color of all the text |
+| `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
+| `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
@@ -159,6 +162,12 @@ To go back to the original settings, choose **Reset to Defaults** at the bottom 
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
 | `TextOpacity` | 100 | 0 to 100 | How solid the text is |
 
+#### Fonts
+
+Set `Font` to the name of a font installed in Windows, like `Font=Impact`. To use your own, put its `.ttf` file in `mods\RadioWheel\fonts` and set `Font` to the file's name. In Menyoo, choose one under **Text > Font**. Files you add while the game runs show up there after Reload Plugins.
+
+Only TrueType fonts work, so most `.otf` files don't. Characters that a font doesn't have are drawn in the game's font.
+
 ### Wheel and controls
 
 | Setting | Default | Values | What it does |
@@ -169,6 +178,8 @@ To go back to the original settings, choose **Reset to Defaults** at the bottom 
 | `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
+| `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |
+| `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
 | `ShowControls` | `yes` | `yes`, `no` | The buttons listed on the podcast page |
 | `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
@@ -207,22 +218,17 @@ Leave `Trace` at 0. Its other values are slow diagnostics from when the radio co
 
 - [ ] Optional seek bar for songs on normal radio stations
 - [ ] Skip to the next or previous song, on stations where the game allows it
-- [ ] Remember where you stopped in each podcast after restarting the game
-- [ ] Mark podcast episodes you've finished
 
 **Controls**
 
 - [ ] Finish testing the controller combo and the On Demand buttons in game
 - [ ] Previous episode on the controller
 - [ ] Choose your own controller combo and On Demand keys
-- [ ] Quick tap of the wheel key to go back to the last station
 - [ ] Radio volume on the wheel
 
 **Look**
 
-- [ ] Custom fonts: choose any font for the wheel's text, in game or in the settings file
 - [ ] An easier way to get logos, without naming them by hand
-- [ ] Ring color that matches the selected station's logo
 - [ ] Saved looks to switch between, including a GTA V preset
 
 **Compatibility and code**

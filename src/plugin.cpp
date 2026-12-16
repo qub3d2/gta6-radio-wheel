@@ -131,6 +131,7 @@ void loadSettings() {
         if (iniGet("RadioWheel", v.key, "").empty()) iniSet("RadioWheel", v.key, std::to_string(v.def).c_str());
     if (iniGet("RadioWheel", "RingColor", "").empty()) iniSet("RadioWheel", "RingColor", "blue");  // a name or RRGGBB
     if (iniGet("RadioWheel", "TextColor", "").empty()) iniSet("RadioWheel", "TextColor", "white");  // likewise
+    if (iniGet("RadioWheel", "Font", "").empty()) iniSet("RadioWheel", "Font", "game");
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
@@ -381,12 +382,40 @@ bool ask(int target, Asked& a) {
     return true;
 }
 
+// The station heard, and the one before it, for a quick tap of the wheel key. Stations only passed on the way to another
+// don't count: one has to stay for two seconds, or be picked on the wheel.
+int g_lastHeard = kOff, g_heardBefore = kOff;
+
+void settleOn(int station) {
+    if (station == kOff || station == g_lastHeard) return;
+    g_heardBefore = g_lastHeard;
+    g_lastHeard = station;
+}
+
+void heardTick() {
+    static ULONGLONG next = 0, since = 0;
+    static int seen = kOff;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 250;
+    const int pod = podStation(), h = wheelUsable() ? heardStation() : kOff;
+    const bool real = h >= 0 && (h < 64 || h == pod);
+    if (!real || h != seen) {
+        seen = real ? h : kOff;
+        since = now;
+    } else if (now - since >= 2000) {
+        settleOn(h);
+    }
+}
+
 void tuneTo(int target) {
     Asked a;
     if (!ask(target, a)) return;
     const bool learning = g_method == 0;
     const int from = a.from;
     if (waitFor(learning || a.touchOn ? 3000 : 1500, isHeard, target)) {
+        settleOn(from);
+        settleOn(target);
         if (learning) {
             g_method = 2;
             iniSet("RadioWheel", "Method", "list");
@@ -1942,8 +1971,10 @@ void stopHookThread() {
 // Runs on the script thread before a hot reload unloads the plugin, outside the loader lock.
 void slowDown(bool on);
 void stopFilter();
+void podSave();
 
 void onUnload() {
+    podSave();
     slowDown(false);
     stopFilter();
     g_stopWork = true;
@@ -1966,12 +1997,15 @@ struct Slot {
     std::string label;
     int logo = -1;  // texture, or -1: none, its number is shown
     int show = -1;  // On Demand: index into kShowNumber
+    std::string file{};  // the logo's name, for RingColor=logo
 };
 
 float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLength in seconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
+bool g_ringLogo = false;  // RingColor=logo
+WheelFont g_font;  // Font
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
-int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
+int g_texBadge = -1, g_texOff = -1;
 
 float windowAspect() {  // width / height of the game window
     HWND w = GetForegroundWindow();
@@ -2178,6 +2212,9 @@ bool podsOk() {
 
 struct PodMem {
     float at = 0, len = 0;  // where it was left, how long it is (0: not known until it has been loaded)
+    bool done = false;      // heard to the end once
+    bool live = false;      // played since the game started, so the game knows its place
+    std::string saved{};    // as it is in podcasts.ini
 } g_podMem[kEpisodes];
 int g_podPick[kShows] = {-1, -1, -1, -1, -1};  // the episode chosen of each show
 struct {
@@ -2208,9 +2245,48 @@ PodNow podNow() {
         if (!(p.at >= 0 && p.at < 1e6f)) p.at = 0;
         if (!(p.len >= 0 && p.len < 1e6f)) p.len = 0;
     }
+    // loaded by the game but not heard yet: its place is the one kept from last time
+    if (p.ep >= 0 && !p.playing && !g_podMem[p.ep].live && g_podMem[p.ep].at > 0) p.at = g_podMem[p.ep].at;
     if (g_podAsked >= 0 && (p.ep == g_podAsked || GetTickCount64() - g_podAskedAt > 4000)) g_podAsked = -1;
     if (g_podAsked >= 0) p = {g_podAsked, true, g_podMem[g_podAsked].at, g_podMem[g_podAsked].len};
     return p;
+}
+
+// RadioWheel\podcasts.ini: [Episodes] number=place length finished, [Shows] number=the episode last played.
+std::string podFile() { return g_dir + "RadioWheel\\podcasts.ini"; }
+
+void podRestore() {
+    if (!g_on[kRemember]) return;
+    char b[96];
+    for (int i = 0; i < kEpisodes; ++i) {
+        PodMem& m = g_podMem[i];
+        float at = 0, len = 0;
+        int done = 0;
+        GetPrivateProfileStringA("Episodes", std::to_string(kEpisode[i].number).c_str(), "", b, sizeof b, podFile().c_str());
+        if (sscanf(b, "%f %f %d", &at, &len, &done) != 3 || !(len > 0 && len < 1e6f) || !(at >= 0 && at < len)) continue;
+        m.at = at;
+        m.len = len;
+        m.done = done != 0;
+        m.saved = b;
+    }
+    for (int s = 0; s < kShows; ++s) {
+        const int number = static_cast<int>(GetPrivateProfileIntA("Shows", std::to_string(kShowNumber[s]).c_str(), 0, podFile().c_str()));
+        for (int i = 0; i < kEpisodes; ++i)
+            if (kEpisode[i].number == number && number / 1000 == kShowNumber[s]) g_podPick[s] = i;
+    }
+}
+
+void podSave() {
+    if (!g_on[kRemember]) return;
+    for (int i = 0; i < kEpisodes; ++i) {
+        PodMem& m = g_podMem[i];
+        if (m.len <= 0) continue;
+        char b[96];
+        snprintf(b, sizeof b, "%.0f %.0f %d", m.at, m.len, m.done ? 1 : 0);
+        if (m.saved == b) continue;
+        m.saved = b;
+        WritePrivateProfileStringA("Episodes", std::to_string(kEpisode[i].number).c_str(), b, podFile().c_str());
+    }
 }
 
 // Keeps each episode's place, and takes a skip to the game. Each frame; looks ten times a second.
@@ -2220,6 +2296,13 @@ void podTick() {
     if (now < next) return;
     next = now + 100;
     const PodNow p = podNow();
+    static ULONGLONG saveAt = 0;
+    static bool played = false;
+    if (now >= saveAt || (played && !p.playing)) {  // every ten seconds, and when it stops
+        saveAt = now + 10000;
+        podSave();
+    }
+    played = p.playing;
     if (p.ep < 0 || g_podAsked >= 0) return;
     static int told = -1;
     if (told != p.ep && p.len > 0) {
@@ -2228,6 +2311,14 @@ void podTick() {
     }
     PodMem& m = g_podMem[p.ep];
     if (p.len > 0) m.len = p.len;
+    // started by the game, not by the wheel, for the first time since the game came up: on from where it was left
+    if (g_on[kRemember] && p.playing && !m.live && g_podSeek.ep != p.ep && p.at < 5 && m.at > 30) g_podSeek = {p.ep, m.at, 0, now};
+    static int last = -1;
+    if (g_on[kRemember] && p.playing && last != p.ep) {
+        last = p.ep;
+        WritePrivateProfileStringA("Shows", std::to_string(kEpisode[p.ep].number / 1000).c_str(),
+                                   std::to_string(kEpisode[p.ep].number).c_str(), podFile().c_str());
+    }
     if (g_podSeek.ep == p.ep) {
         Radio r;
         if (g_podSeek.sent) {
@@ -2247,6 +2338,8 @@ void podTick() {
         return;
     }
     if (g_podSeek.ep >= 0 && p.playing && now - g_podSeek.asked > 8000) g_podSeek.ep = -1;  // another one plays instead
+    if (p.playing) m.live = true;
+    if (p.playing && p.len > 60 && p.at > p.len - 30) m.done = true;  // the credits needn't be heard
     m.at = p.len > 0 && p.at > p.len - 5 ? 0 : p.at;  // heard to the end: from the start next time
 }
 
@@ -2272,7 +2365,10 @@ void podSkip(int ep, float seconds) {
 
 // Makes the episode the one the station plays next. The radio still has to be tuned there.
 void podLoad(int ep) {
-    if (podNow().ep == ep) return;  // goes on where it is
+    if (podNow().ep == ep) {  // goes on where it is, or where it was before the game was closed
+        if (!g_podMem[ep].live && g_podMem[ep].at > 5 && g_podSeek.ep != ep) g_podSeek = {ep, g_podMem[ep].at, 0, GetTickCount64()};
+        return;
+    }
     const int station = static_cast<int>(kPodStation);
     vh::invoke<void>(0xB48309D0B2155BB0ull, station, static_cast<int>(kEpisode[ep].list), TRUE, TRUE);
     logf("podcast: start episode %d at %.0f s", kEpisode[ep].number, g_podMem[ep].at);
@@ -2330,15 +2426,17 @@ std::string stationLabel(int i) {
 // How much larger the ring's outer edge is than its hole. At 100 % the hole is 72 and the ring 79.
 float ringGrowth() { return 1 + g_num[kRingThickness] * 7 / 72; }
 
-int ringTexture(bool round) {
+int ringTexture(bool round, uint32_t rgb) {
     if (g_num[kRingThickness] <= 0) return -1;
+    static std::map<std::string, int> made;
     char file[64];
-    snprintf(file, sizeof file, "RadioWheel\\ring_%s_%06X_%d.png", round ? "round" : "square", g_ringRgb,
+    snprintf(file, sizeof file, "RadioWheel\\ring_%s_%06X_%d.png", round ? "round" : "square", rgb,
              static_cast<int>(g_num[kRingThickness] * 100 + 0.5f));
+    const auto known = made.find(file);
+    if (known != made.end()) return known->second;
     std::string path = g_dir + file;
-    if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES && !writeRing(path, round, g_ringRgb, 79 / ringGrowth()))
-        return -1;
-    return createTexture(path.c_str());
+    const bool there = GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES || writeRing(path, round, rgb, 79 / ringGrowth());
+    return made[file] = there ? createTexture(path.c_str()) : -1;
 }
 
 uint32_t iniColor(const char* key, const char* name, uint32_t def) {
@@ -2366,10 +2464,15 @@ void loadLook() {
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
-    g_ringRgb = iniColor("RingColor", "blue", 0x2B70C2);
+    g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "").c_str(), "logo") == 0;
+    g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
     g_textRgb = iniColor("TextColor", "white", 0xFFFFFF);
-    g_texRing = ringTexture(g_on[kRound]);
-    g_texOffRing = ringTexture(true);  // the cancel sign is round in both looks
+    const std::string font = iniGet("RadioWheel", "Font", "game");
+    if (_stricmp(font.c_str(), "game") == 0) g_font = gameFont(dir);
+    else if (!findFont(dir, font, &g_font)) {
+        logf("Font=%s is neither a TrueType file in RadioWheel\\fonts nor a font installed in Windows; using the game's", font.c_str());
+        g_font = gameFont(dir);
+    }
     g_texOff = createTexture((dir + "off.png").c_str());
 }
 
@@ -2377,15 +2480,28 @@ void loadLook() {
 int logoFile(const std::string& file) {
     return createTexture((g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file).c_str());
 }
-int stationLogo(int i) {
+std::string stationFile(int i) {
     char file[32];
     snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    return logoFile(file);
+    return file;
 }
 // tools/cut_podcasts.py
-int showLogo(int show) { return logoFile("pod_" + std::to_string(kShowNumber[show]) + ".png"); }
+std::string showFile(int show) { return "pod_" + std::to_string(kShowNumber[show]) + ".png"; }
 
-// One line of text, its capitals centred on (x, y): in the game's font, or in the overlay's
+// The ring's colour on this slot. With RingColor=logo that of its logo, in black and white looks too; RingColor's
+// default where there is no logo.
+uint32_t ringRgb(const Slot& s) {
+    if (!g_ringLogo) return g_ringRgb;
+    if (s.station == kOff) return 0xFFFFFF;
+    static std::map<std::string, uint32_t> known;
+    const auto k = known.find(s.file);
+    if (k != known.end()) return k->second;
+    uint32_t rgb = g_ringRgb;
+    if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + s.file, &rgb)) mainColor(g_dir + "RadioWheel\\logos\\square\\" + s.file, &rgb);
+    return known[s.file] = rgb;
+}
+
+// One line of text, its capitals centred on (x, y): in the chosen font, in the game's, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
 void wheelText(const std::string& t, float x, float y, float size, float room, float opacity) {
     struct Line {
@@ -2400,10 +2516,13 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
     const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
-                            (g_on[kTextOutline] ? "/" : "n/") + t;
+                            (g_on[kTextOutline] ? "" : "n") + g_font.tag + "/" + t;
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
-        l.image = renderText(g_dir + "RadioWheel\\", t, em, most, g_textRgb, g_on[kTextOutline]);
+        const std::string dir = g_dir + "RadioWheel\\";
+        l.image = renderText(dir, g_font, t, em, most, g_textRgb, g_on[kTextOutline]);
+        if (l.image.path.empty() && !g_font.tag.empty())  // a character the chosen font doesn't have
+            l.image = renderText(dir, gameFont(dir), t, em, most, g_textRgb, g_on[kTextOutline]);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
         l.tried = GetTickCount64();
     }
@@ -2431,7 +2550,7 @@ void clockText(float seconds, float x, float y, float size, float opacity) {
     const int s = static_cast<int>((std::max)(seconds, 0.0f));
     if (s >= 3600) snprintf(t, sizeof t, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     else snprintf(t, sizeof t, "%02d:%02d", s / 60, s % 60);
-    auto wide = [&](char c) { return size * (c == ':' ? 0.25f : 0.47f); };
+    auto wide = [&](char c) { return size * (c == ':' ? g_font.colon : g_font.digit); };
     float all = 0;
     for (const char* c = t; *c; ++c) all += wide(*c);
     const float aspect = windowAspect();
@@ -2472,6 +2591,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         hints.push_back(std::string(pad ? "X" : "SHIFT") + (playing ? ": Pause" : ": Play") +
                         (len > 0 ? pad ? "     B / A: Skip" : "     RMB / LMB: Skip" : ""));
     }
+    if (g_podMem[ep].done) hints.insert(hints.begin(), "Finished");
     const float bar = len > 0 ? step * 1.15f : 0, hint = fine * 1.25f;
     float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
     for (auto& t : lines) {
@@ -2484,7 +2604,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         const float done = (std::min)((std::max)(at / len, 0.0f), 1.0f);
         drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
         drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
-        if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(g_ringRgb, playing ? 1.0f : 0.6f));
+        if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(ringRgb(s), playing ? 1.0f : 0.6f));
         const float side = (w / 2 + size * 1.35f) / aspect;
         clockText(at, cx - side, y, size * 0.85f, opacity);
         clockText(len, cx + side, y, size * 0.85f, opacity);
@@ -2531,8 +2651,9 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool pods, 
             wheelText(slots[i].station == kOff ? "OFF" : show ? slots[i].label : std::to_string(slots[i].station + 1), x, y,
                       h * (show ? 0.2f : 0.36f), h, opacity);
         }
-        int ring = slots[i].station == kOff ? g_texOffRing : g_texRing;
-        if (isSel && ring >= 0) {  // its hole stays the same size, so a thicker one grows outwards
+        // the cancel sign is round in both looks
+        const int ring = isSel ? ringTexture(round || slots[i].station == kOff, ringRgb(slots[i])) : -1;
+        if (ring >= 0) {  // its hole stays the same size, so a thicker one grows outwards
             const float size = (h + 0.010f * fit) * ringGrowth() * 72 / 79;
             drawImage(ring, x - toX(size / 2), y - size / 2, toX(size), size, shown);
         }
@@ -2702,9 +2823,10 @@ bool settingsChanged() {
 void scriptMain() {
     loadLook();
     g_sitesOk = checkSites();
+    podRestore();
     logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
          g_method == 0 ? "auto" : g_method == 1 ? "none" : "list", g_sitesOk ? "matches 1.0.2.1" : "unknown",
-         g_texRing >= 0 && g_texOff >= 0 ? "found" : "missing");
+         g_texBadge >= 0 && g_texOff >= 0 ? "found" : "missing");
 
     bool open = false;
     ULONGLONG opened = 0;
@@ -2714,6 +2836,7 @@ void scriptMain() {
     PadCombo combo;
     bool pods = false;             // the On Demand page is up
     int lastStation = 0;           // picked when the Radio page comes up from On Demand
+    bool aimed = false;            // the mouse or stick has chosen since the wheel opened
     int touched = -1;              // the episode whose play or pause button was pressed since the wheel opened
     ULONGLONG skipAt[2] = {0, 0};  // when a held skip button skips again
 
@@ -2733,7 +2856,7 @@ void scriptMain() {
                     ep = p.ep;
                     pick = next.size();
                 }
-                next.push_back({-1, podTextOf(all.front(), 'A'), showLogo(i), i});
+                next.push_back({-1, podTextOf(all.front(), 'A'), logoFile(showFile(i)), i, showFile(i)});
             }
             if (next.size() < 2) return false;
             static bool told = false;
@@ -2746,7 +2869,7 @@ void scriptMain() {
         } else {
             const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
             if (count <= 0 || count >= 64) return false;
-            for (int i = 0; i < count; ++i) next.push_back({i, stationLabel(i), stationLogo(i)});
+            for (int i = 0; i < count; ++i) next.push_back({i, stationLabel(i), logoFile(stationFile(i)), -1, stationFile(i)});
             // from On Demand: the station before it, as "off" would switch the radio off on letting go
             const int want = current == kOff || (current >= 0 && current < count) ? current : lastStation;
             for (size_t i = 0; i < next.size(); ++i)
@@ -2769,17 +2892,18 @@ void scriptMain() {
             loadLook();
             if (g_key != key) g_keyDown = false;  // the old key's release won't be seen
             for (Slot& slot : slots)
-                if (slot.show >= 0) slot.logo = showLogo(slot.show);
-                else if (slot.station != kOff) slot.logo = stationLogo(slot.station);
+                if (slot.station != kOff) slot.logo = logoFile(slot.file);
         }
         combo.tick(open, pods);
         if (g_on[kOnDemand]) podTick();
+        if (g_on[kQuickTap] && !open) heardTick();
         bool want = g_keyDown.load() || combo.held;
         if (!open && want) {
             if (wheelUsable()) {
                 current = heardStation();
                 if (current != kOff && current != podStation()) lastStation = current;
                 touched = -1;
+                aimed = false;
                 if ((current == podStation() && page(true)) || page(false)) {
                     g_scrolled = g_spaces = g_shifts = g_ctrls = 0;
                     g_clicks[0] = g_clicks[1] = 0;
@@ -2823,6 +2947,7 @@ void scriptMain() {
                 len = 100;
             }
             if (len > 35) {
+                aimed = true;
                 float a = std::atan2(py, px) - kPi / 2;  // 0 at the bottom, clockwise
                 if (a < 0) a += 2 * kPi;
                 int n = static_cast<int>(slots.size());
@@ -2874,7 +2999,15 @@ void scriptMain() {
                 slowDown(false);
                 const int show = slots[sel].show, ep = show >= 0 ? g_podPick[show] : -1;
                 current = heardStation();  // the play button may have changed it
-                if (!want && ep >= 0) {
+                // off: back on; else to the station before this one
+                const int before = current == kOff || current != g_lastHeard ? g_lastHeard : g_heardBefore;
+                if (g_on[kQuickTap] && !want && !aimed && touched < 0 && GetTickCount64() - opened < 250) {
+                    if (before != kOff && before != current) {
+                        const int loaded = before == podStation() ? podNow().ep : -1;
+                        if (loaded >= 0) podLoad(loaded);  // at its place
+                        tuneTo(before);
+                    }
+                } else if (!want && ep >= 0) {
                     const PodNow p = podNow();
                     if (touched != ep && !(p.playing && p.ep == ep)) {
                         podLoad(ep);
