@@ -112,6 +112,7 @@ void loadSettings() {
         iniSet("RadioWheel", "Method", "auto");
     }
     if (iniGet("RadioWheel", "LogoShape", "").empty()) iniSet("RadioWheel", "LogoShape", "round");  // or square
+    if (iniGet("RadioWheel", "LogoColor", "").empty()) iniSet("RadioWheel", "LogoColor", "color");  // or bw
     if (iniGet("RadioWheel", "RingColor", "").empty()) iniSet("RadioWheel", "RingColor", "blue");  // a name or RRGGBB
     for (const char* line : {"StationCase", "TitleCase", "ArtistCase"})
         if (iniGet("RadioWheel", line, "").empty()) iniSet("RadioWheel", line, "caps");  // or normal
@@ -1841,6 +1842,7 @@ struct Slot {
 };
 
 bool g_round = true;  // LogoShape: round or square
+bool g_color = true;  // LogoColor: color or bw
 uint32_t g_ringRgb = 0x2B70C2;  // RingColor
 bool g_stationCaps = true, g_titleCaps = true, g_artistCaps = true;  // StationCase, TitleCase, ArtistCase
 int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
@@ -2026,6 +2028,7 @@ int ringTexture(bool round) {
 // Read each time the wheel opens, so a change in RadioWheel.ini shows at once. The same path again costs nothing.
 void loadLook() {
     g_round = _stricmp(iniGet("RadioWheel", "LogoShape", "round").c_str(), "square") != 0;
+    g_color = _stricmp(iniGet("RadioWheel", "LogoColor", "color").c_str(), "bw") != 0;
     std::string dir = g_dir + "RadioWheel\\", end = g_round ? "_round.png" : "_square.png";
     g_texBadge = createTexture((dir + "badge" + end).c_str());
     std::string color = iniGet("RadioWheel", "RingColor", "blue");
@@ -2044,11 +2047,11 @@ void loadLook() {
     g_texOff = createTexture((dir + "off.png").c_str());
 }
 
-// RadioWheel\logos\<round or square>\<name hash>.png (tools/cut_logos.py)
+// RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (tools/cut_logos.py, grey_logos.py)
 int stationLogo(int i) {
     char file[32];
     snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    return createTexture((g_dir + "RadioWheel\\logos\\" + (g_round ? "round\\" : "square\\") + file).c_str());
+    return createTexture((g_dir + "RadioWheel\\logos\\" + (g_round ? "round" : "square") + (g_color ? "\\" : "_bw\\") + file).c_str());
 }
 
 // One line of white text with a dark outline, its capitals centred on (x, y): in the game's font, or in the overlay's
