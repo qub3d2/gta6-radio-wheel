@@ -21,15 +21,15 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 ## Screenshots
 
-| On Demand podcasts | Black and white logos, with the Menyoo page |
+| On Demand podcasts | On foot, on headphones |
 |---|---|
-| ![Podcast page with episode title and seek bar](docs/images/on-demand.jpg) | ![Grey logos beside the Menyoo settings menu](docs/images/menyoo-black-and-white.jpg) |
+| ![Podcast page with The Safe Trap selected, its episode title and a seek bar](docs/images/on-demand.jpg) | ![The wheel open while walking, with Back Country Radio selected](docs/images/on-foot.jpg) |
 
-| A station unlocked later in the story |
-|---|
-| ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
+| Black and white logos, with the Menyoo page | A station unlocked later in the story |
+|---|---|
+| ![Grey logos beside the Menyoo settings menu](docs/images/menyoo-black-and-white.jpg) | ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
 
-Some of these were taken during development, so small details differ from the current version.
+The bottom two were taken during development, so small details differ from the current version.
 
 ## Controls
 
