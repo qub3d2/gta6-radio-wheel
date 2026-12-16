@@ -5,16 +5,13 @@
 // is open the mouse is kept from the game, so the camera stays still.
 //
 // How it switches. Build 1.0.2.1 has no native for it: the game's own radio list goes straight to the engine.
-// Each vehicle's radio emitter holds the current station (+0x1C0) and a requested one (+0x1D0); the emitter's
-// update (rva 0x2432340) sees them differ, checks the station can take it and retunes, the same path the
-// game's list uses. +0x200 asks for the radio on (1) or off (2), copied into +0x3D7 by that same update.
-// The plugin asks for the emitter the player hears the way GET_PLAYER_RADIO_STATION_INDEX does (rva 0x4FD4560
-// on the audio global found from rva 0x4C083B0: the vehicle's emitter when its radio is on, else the player's
-// own) and takes the station
-// pointer from the audio global's list (+0x40, count +0x840; GET_RADIO_STATION_NAME's index, rva 0x5335960).
-// Every one of those code sites is compared byte for byte with build 1.0.2.1 before anything is read or
-// written. If the station doesn't change within a few seconds the old values are written back.
-// The first switch that works sets Method=emitter in RadioWheel.ini; one that fails sets Method=none.
+// The emitter the player hears (rva 0x4FD4560 on the audio global found from rva 0x4C083B0: the vehicle's when
+// its radio is on, else the player's own) keeps a list of station requests (+0x298, count +0x294). Its update
+// (rva 0x2432340) resolves them each frame (rva 0x5259E40) into +0x1D0 and retunes when that differs from the
+// current station (+0x1C0). The game's list rewrites the first request's station and sequence; so does the
+// wheel, with the station object from the audio global's list (+0x40, count +0x840; GET_RADIO_STATION_NAME's
+// index, rva 0x5335960). Every code site used is compared byte for byte with build 1.0.2.1 first, and an entry
+// the game doesn't take within a few seconds is put back. A switch that works sets Method=list in the ini.
 //
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
 // RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
@@ -44,7 +41,7 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 // Settings (RadioWheel.ini)
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
-int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: emitter works
+int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: the request list works
 bool g_trace = false;  // Trace=1: watchpoints plus slot log; Trace=2: slot log only
 int g_traceMode = 0;
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
@@ -117,7 +114,7 @@ void loadSettings() {
     std::string m = iniGet("RadioWheel", "Method", "auto");
     g_method = 0;
     if (_stricmp(m.c_str(), "none") == 0) g_method = 1;
-    if (_stricmp(m.c_str(), "emitter") == 0) g_method = 2;
+    if (_stricmp(m.c_str(), "list") == 0) g_method = 2;
     g_traceMode = atoi(iniGet("RadioWheel", "Trace", "0").c_str());
     g_trace = g_traceMode != 0;
 }
@@ -231,6 +228,9 @@ bool waitForStation(int want, DWORD ms) {
     return stationIndex() == want;
 }
 
+// The game's radio list writes the first record of the emitter's request list (+0x298, count +0x294):
+// {station object, u32 sequence (rises ~100 a second), u32, int priority 8, ...}. The resolver (rva
+// 0x5259E40) takes that record into +0x1D0 on the next update and the emitter retunes. The wheel does the same.
 void tuneTo(int target) {
     if (g_method == 1) {
         showNotification("Radio Wheel: switching didn't work on this game (see RadioWheel.log)");
@@ -240,50 +240,53 @@ void tuneTo(int target) {
         showNotification("Radio Wheel: this game build's radio code isn't the one it knows");
         return;
     }
+    if (target == kOff) {
+        showNotification("Radio Wheel: turning the radio off isn't supported yet");
+        return;
+    }
     Radio r;
     if (!findRadio(target, r)) {
         logf("tune to %d: the vehicle's radio or that station wasn't found", target);
         return;
     }
-    auto requested = reinterpret_cast<unsigned char**>(r.emitter + 0x1D0);
-    auto onOff = reinterpret_cast<int32_t*>(r.emitter + 0x200);
-    unsigned char* oldRequested = *requested;
-    int32_t oldOnOff = *onOff;
+    uint32_t n = *reinterpret_cast<uint32_t*>(r.emitter + 0x294);
+    auto list = *reinterpret_cast<unsigned char**>(r.emitter + 0x298);
+    if (!n || n > 64 || !list || !readable(list, 0x18)) {
+        logf("tune to %d: the radio's request list is empty (n=%u)", target, n);
+        return;
+    }
+    auto station = reinterpret_cast<unsigned char**>(list);
+    auto seq = reinterpret_cast<uint32_t*>(list + 8);
+    unsigned char* oldStation = *station;
+    uint32_t oldSeq = *seq;
     int from = stationIndex();
     if (g_method == 0)
-        logf("first switch: %d -> %d, heard emitter %p (vehicle's %p), current %p, requested %p, on/off request "
-             "%d, on %d, state %d, station object %p",
-             from, target, static_cast<void*>(r.emitter), static_cast<void*>(r.vehicle),
-             *reinterpret_cast<void**>(r.emitter + 0x1C0), static_cast<void*>(oldRequested), oldOnOff,
-             r.emitter[0x3D7], *reinterpret_cast<int32_t*>(r.emitter + 0x38C), static_cast<void*>(r.station));
-    if (target == kOff) {
-        *onOff = 2;
-    } else {
-        if (from == kOff) *onOff = 1;
-        *requested = r.station;
-    }
+        logf("first switch: %d -> %d, emitter %p, list n=%u, entry station %p seq %u prio %d, target %p", from,
+             target, static_cast<void*>(r.emitter), n, static_cast<void*>(oldStation), oldSeq,
+             *reinterpret_cast<int32_t*>(list + 0x10), static_cast<void*>(r.station));
+    *seq = oldSeq + 1;
+    *station = r.station;
     if (waitForStation(target, g_method == 2 ? 1500 : 3000)) {
         if (g_method == 0) {
             g_method = 2;
-            iniSet("RadioWheel", "Method", "emitter");
+            iniSet("RadioWheel", "Method", "list");
             logf("the station is now %d: switching works", target);
             showNotification("Radio Wheel: ready");
         }
         return;
     }
     int now = stationIndex();
-    if (now == from) {  // nothing happened: put the fields back
-        *requested = oldRequested;
-        *onOff = oldOnOff;
+    if (now == from && *station == r.station) {  // nothing took it: put the entry back
+        *station = oldStation;
+        *seq = oldSeq;
     }
-    logf("tune to %d: the station reads %d (was %d)%s", target, now, from, now == from ? ", values restored" : "");
-    if (g_method == 0 && target != kOff && now == from) {
+    logf("tune to %d: the station reads %d (was %d)%s", target, now, from, now == from ? ", entry restored" : "");
+    if (g_method == 0 && now == from) {
         g_method = 1;
         iniSet("RadioWheel", "Method", "none");
         showNotification("Radio Wheel: switching didn't work (see RadioWheel.log)");
     }
 }
-
 
 // ---- trace mode: hardware watchpoints on the heard emitter --------------------------------------------------
 //
@@ -655,7 +658,7 @@ void scriptMain() {
     g_texSel = createTexture((assets + "slot_sel.png").c_str());
     g_sitesOk = checkSites();
     logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
-         g_method == 0 ? "auto" : g_method == 1 ? "none" : "emitter", g_sitesOk ? "matches 1.0.2.1" : "unknown",
+         g_method == 0 ? "auto" : g_method == 1 ? "none" : "list", g_sitesOk ? "matches 1.0.2.1" : "unknown",
          g_texDisc >= 0 ? "found" : "missing");
 
     bool open = false;
