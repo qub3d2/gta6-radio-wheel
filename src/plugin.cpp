@@ -27,6 +27,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 namespace {
 
@@ -1419,6 +1420,143 @@ void text8Tick() {
     logf("text8: breakpoint set on %d threads; open the game's radio list and browse it", threads);
 }
 
+
+// ---- Trace=9: are the small numbers in track objects offsets into the music text block? -----------------------
+struct TrackVal {
+    int station, slot, off;
+    uint32_t v;
+};
+std::vector<TrackVal> g_trackVals;
+const char* const kSongText[] = {"She Got Assets", "Lucretia My Reflection", "Type Shit", "The Sisters of Mercy",
+                                 "Storm I", "Across That Fine Line", "Damn It Feels Good to Be a Gangsta"};
+constexpr int kSongTextCount = sizeof kSongText / sizeof kSongText[0];
+
+bool songTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
+    __try {
+        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize;
+        for (size_t i = 1; i + 64 < n && !g_stopWork; ++i) {
+            if (b[i - 1] != 0) continue;
+            for (int k = 0; k < kSongTextCount; ++k) {
+                if (found[k]) continue;
+                size_t len = strlen(kSongText[k]);
+                if (_strnicmp(reinterpret_cast<const char*>(b + i), kSongText[k], len) == 0 && b[i + len] == 0)
+                    found[k] = b + i;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return true;
+}
+
+struct Window {
+    uintptr_t lo = 0;
+    std::vector<unsigned char> bytes;
+    bool isStart(uintptr_t a) const {
+        if (a <= lo || a + 2 >= lo + bytes.size()) return false;
+        size_t i = a - lo;
+        if (bytes[i - 1] != 0 || bytes[i] < 0x20 || bytes[i] >= 0x7F) return false;
+        for (size_t k = i; k < i + 160 && k < bytes.size(); ++k) {
+            if (bytes[k] == 0) return k - i >= 2;
+            if (bytes[k] < 0x20) return false;
+        }
+        return false;
+    }
+    std::string at(uintptr_t a) const {
+        std::string t;
+        for (size_t i = a - lo; i < bytes.size() && bytes[i] && t.size() < 100; ++i) t += static_cast<char>(bytes[i]);
+        return t;
+    }
+};
+
+DWORD WINAPI songs9Thread(LPVOID) {
+    Worker worker;
+    const unsigned char* found[kSongTextCount] = {};
+    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
+        if (ok) songTextInRegion(mbi, found);
+        if (next <= p) break;
+        p = next;
+    }
+    const unsigned char* anchor = nullptr;
+    for (int k = 0; k < kSongTextCount; ++k) {
+        logf("songs9: \"%s\" at %p", kSongText[k], static_cast<const void*>(found[k]));
+        if (!anchor && found[k]) anchor = found[k];
+    }
+    if (!anchor || g_stopWork) return 0;
+    // 48 MB around the first one, page by page
+    Window w;
+    w.lo = (reinterpret_cast<uintptr_t>(anchor) - (24ull << 20)) & ~0xFFFull;
+    w.bytes.assign(48ull << 20, 0);
+    for (size_t off = 0; off < w.bytes.size(); off += 0x1000)
+        safeCopy(w.bytes.data() + off, reinterpret_cast<const void*>(w.lo + off), 0x1000);
+    std::vector<uint32_t> vals;
+    for (auto& t : g_trackVals) vals.push_back(t.v);
+    std::sort(vals.begin(), vals.end());
+    vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+    logf("songs9: %zu track values, %zu distinct", g_trackVals.size(), vals.size());
+    struct Cand {
+        uintptr_t base;
+        int score;
+    };
+    std::vector<Cand> best;
+    for (int k = 0; k < kSongTextCount && !g_stopWork; ++k) {
+        if (!found[k]) continue;
+        for (uint32_t v : vals) {
+            uintptr_t b = reinterpret_cast<uintptr_t>(found[k]) - v;
+            bool dup = false;
+            for (auto& c : best) dup |= c.base == b;
+            if (dup) continue;
+            int score = 0;
+            for (uint32_t u : vals) score += w.isStart(b + u);
+            if (score >= 8) best.push_back({b, score});
+        }
+    }
+    std::sort(best.begin(), best.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+    for (size_t i = 0; i < best.size() && i < 8; ++i)
+        logf("songs9: base %p scores %d of %zu", reinterpret_cast<void*>(best[i].base), best[i].score, vals.size());
+    if (best.empty()) {
+        logf("songs9: the track values aren't offsets from any of the song texts");
+        return 0;
+    }
+    for (size_t i = 0; i < best.size() && i < 2; ++i) {
+        uintptr_t b = best[i].base;
+        for (auto& t : g_trackVals)
+            if (w.isStart(b + t.v))
+                logf("songs9: base %zu station %d (wheel %d) slot %d +0x%02X %08X \"%s\"", i, t.station, t.station + 1,
+                     t.slot, t.off, t.v, w.at(b + t.v).c_str());
+    }
+    return 0;
+}
+
+void songs9Tick() {
+    static bool started = false;
+    if (g_traceMode != 9 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    unsigned char* g = audioGlobal();
+    uint32_t count = 0;
+    if (!g || !safeCopy(&count, g + 0x840, 4) || count > 64) return;
+    for (uint32_t i = 0; i < count; ++i) {
+        unsigned char* st = nullptr;
+        if (!safeCopy(&st, g + 0x40 + 8 * i, 8) || !st) continue;
+        for (int k = 0; k < 4; ++k) {
+            unsigned char* tr = nullptr;
+            if (!safeCopy(&tr, st + 0x20 + 8 * k, 8) || !tr) continue;
+            uint32_t v[64];
+            if (!safeCopy(v, tr, sizeof v)) continue;
+            for (int o = 2; o < 64; ++o)
+                if (v[o] >= 0x100 && v[o] < 0x4000000) g_trackVals.push_back({static_cast<int>(i), k, o * 4, v[o]});
+        }
+    }
+    logf("songs9: %zu stations read", static_cast<size_t>(count));
+    if (HANDLE th = CreateThread(nullptr, 0, songs9Thread, nullptr, 0, nullptr)) CloseHandle(th);
+}
+
 void dumpTracks() {
     Radio r;
     if (!findRadio(0, r)) return;
@@ -1719,6 +1857,7 @@ void scriptMain() {
         solve6Tick();
         watch7Tick();
         text8Tick();
+        songs9Tick();
         WAIT(0);
     }
 }
