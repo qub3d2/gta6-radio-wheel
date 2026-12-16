@@ -1643,6 +1643,92 @@ void watch10Tick() {
     if (HANDLE th = CreateThread(nullptr, 0, watch10Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
+
+// ---- Trace=11: who points at the song's title and artist in the music text block? ---------------------------
+const char* const kRefText[] = {"Winners", "STANLEY CLARKE & GEORGE DUKE", "Vanity Kills", "ABC"};
+constexpr int kRefTextCount = sizeof kRefText / sizeof kRefText[0];
+
+bool refTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
+    __try {
+        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize;
+        for (size_t i = 1; i + 64 < n && !g_stopWork; ++i) {
+            if (b[i - 1] != 0) continue;
+            for (int k = 0; k < kRefTextCount; ++k) {
+                if (found[k]) continue;
+                size_t len = strlen(kRefText[k]);
+                if (memcmp(b + i, kRefText[k], len) == 0 && b[i + len] == 0) found[k] = b + i;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return true;
+}
+
+struct RefHit {
+    const unsigned char* at;
+    int which;
+};
+
+void refsInRegion(const MEMORY_BASIC_INFORMATION& mbi, const uint64_t* targets, std::vector<RefHit>& hits) {
+    __try {
+        auto q = static_cast<const uint64_t*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize / 8;
+        for (size_t i = 0; i < n && hits.size() < 60 && !g_stopWork; ++i) {
+            uint64_t v = q[i];
+            if ((v >> 36) != 1) continue;  // 0x10_0000_0000..0x1F_FFFF_FFFF
+            for (int k = 0; k < kRefTextCount; ++k)
+                if (targets[k] && v == targets[k]) hits.push_back({reinterpret_cast<const unsigned char*>(q + i), k});
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+DWORD WINAPI refs11Thread(LPVOID) {
+    Worker worker;
+    const unsigned char* found[kRefTextCount] = {};
+    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
+        if (ok) refTextInRegion(mbi, found);
+        if (next <= p) break;
+        p = next;
+    }
+    uint64_t targets[kRefTextCount] = {};
+    for (int k = 0; k < kRefTextCount; ++k) {
+        targets[k] = reinterpret_cast<uint64_t>(found[k]);
+        logf("refs11: \"%s\" at %p", kRefText[k], static_cast<const void*>(found[k]));
+    }
+    std::vector<RefHit> hits;
+    p = reinterpret_cast<unsigned char*>(0x10000ull);
+    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x7FF000000000ull && !g_stopWork) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT && mbi.AllocationBase != g_module &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
+        if (ok) refsInRegion(mbi, targets, hits);
+        if (next <= p) break;
+        p = next;
+    }
+    logf("refs11: %zu pointers", hits.size());
+    for (auto& h : hits) {
+        logf("refs11: \"%s\" from %p", kRefText[h.which], static_cast<const void*>(h.at));
+        for (int k = -2; k < 2; ++k) logf("    %+4d %s", k * 48, hexAround(h.at + k * 48, 0, 48).c_str());
+    }
+    return 0;
+}
+
+void refs11Tick() {
+    static bool started = false;
+    if (g_traceMode != 11 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    if (HANDLE th = CreateThread(nullptr, 0, refs11Thread, nullptr, 0, nullptr)) CloseHandle(th);
+}
+
 void dumpTracks() {
     Radio r;
     if (!findRadio(0, r)) return;
@@ -1945,6 +2031,7 @@ void scriptMain() {
         text8Tick();
         songs9Tick();
         watch10Tick();
+        refs11Tick();
         WAIT(0);
     }
 }
