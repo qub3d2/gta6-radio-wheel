@@ -21,6 +21,8 @@
 
 #include "natives.h"
 
+#include <tlhelp32.h>
+
 #include <atomic>
 #include <cstdarg>
 #include <cmath>
@@ -43,6 +45,7 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: emitter works
+bool g_trace = false;  // Trace=1: watch the heard emitter's fields and log the game code that writes them
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
 std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
@@ -114,6 +117,7 @@ void loadSettings() {
     g_method = 0;
     if (_stricmp(m.c_str(), "none") == 0) g_method = 1;
     if (_stricmp(m.c_str(), "emitter") == 0) g_method = 2;
+    g_trace = atoi(iniGet("RadioWheel", "Trace", "0").c_str()) != 0;
 }
 
 // ---- the player vehicle's radio emitter ---------------------------------------------------------------------
@@ -278,6 +282,194 @@ void tuneTo(int target) {
     }
 }
 
+
+// ---- trace mode: hardware watchpoints on the heard emitter --------------------------------------------------
+//
+// With Trace=1 the debug registers of every game thread watch four fields while you're in a radio vehicle:
+//   DR0 heard emitter +0x1C0 (current station)   DR1 heard emitter +0x1D0 (requested)
+//   DR2 heard emitter +0x38C (retune state)       DR3 vehicle emitter +0x1C0
+// A write traps after it lands; the handler notes the code address, the value and the game-code return
+// addresses on the stack, and the script loop writes each distinct one to RadioWheel.log. Nothing is changed.
+
+struct Hit {
+    int which;
+    uint64_t rip, value;
+    uint64_t ret[6];
+    std::atomic<int> count;
+};
+constexpr int kMaxHits = 96;
+Hit g_hits[kMaxHits];
+std::atomic<int> g_hitCount{0};
+int g_hitsLogged = 0;
+std::atomic<int> g_inHandler{0};
+uintptr_t g_imgLo, g_imgHi;
+uint64_t g_watch[4];
+PVOID g_veh;
+bool g_armed;
+unsigned char* g_armedEmitter;
+DWORD g_nextArmCheck;
+
+bool inImage(uint64_t a) { return a >= g_imgLo && a < g_imgHi; }
+
+// Game-code return addresses among the stack's first 96 slots; stops quietly at the end of the stack.
+void scanStack(uint64_t rsp, uint64_t* rets) {
+    int n = 0;
+    __try {
+        auto sp = reinterpret_cast<const uint64_t*>(rsp);
+        for (int i = 0; i < 96 && n < 6; ++i) {
+            uint64_t v = sp[i];
+            if (inImage(v)) rets[n++] = v - g_imgLo;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+uint64_t readWatched(int which) {
+    __try {
+        return which == 2 ? *reinterpret_cast<const uint32_t*>(g_watch[2])
+                          : *reinterpret_cast<const uint64_t*>(g_watch[which]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return ~0ull;
+    }
+}
+
+LONG CALLBACK watchHandler(EXCEPTION_POINTERS* ep) {
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* c = ep->ContextRecord;
+    DWORD64 dr6 = c->Dr6;
+    if (!(dr6 & 0xF) || !(c->Dr7 & 0x55)) return EXCEPTION_CONTINUE_SEARCH;
+    g_inHandler.fetch_add(1);
+    int which = (dr6 & 1) ? 0 : (dr6 & 2) ? 1 : (dr6 & 4) ? 2 : 3;
+    uint64_t rets[6] = {};
+    scanStack(c->Rsp, rets);
+    uint64_t rip = c->Rip - g_imgLo;
+    bool found = false;
+    int total = g_hitCount.load();
+    for (int i = 0; i < total && i < kMaxHits; ++i) {
+        Hit& h = g_hits[i];
+        if (h.which == which && h.rip == rip && h.ret[0] == rets[0] && h.ret[1] == rets[1]) {
+            h.count.fetch_add(1);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        int i = g_hitCount.fetch_add(1);
+        if (i < kMaxHits) {
+            Hit& h = g_hits[i];
+            h.which = which;
+            h.rip = rip;
+            h.value = readWatched(which);
+            memcpy(h.ret, rets, sizeof rets);
+            h.count = 1;
+        }
+    }
+    c->Dr6 = 0;
+    g_inHandler.fetch_sub(1);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+struct ArmJob {
+    uint64_t addr[4];
+    bool on;
+};
+
+DWORD WINAPI armThread(LPVOID param) {
+    auto job = static_cast<ArmJob*>(param);
+    DWORD64 dr7 = 0;
+    if (job->on) {
+        dr7 = 1 | (1ull << 16) | (2ull << 18)      // DR0: write, 8 bytes
+            | 4 | (1ull << 20) | (2ull << 22)      // DR1: write, 8 bytes
+            | 16 | (1ull << 24) | (3ull << 26)     // DR2: write, 4 bytes
+            | (job->addr[3] ? 64 | (1ull << 28) | (2ull << 30) : 0);  // DR3: write, 8 bytes
+    }
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    THREADENTRY32 te{sizeof te};
+    DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    int done = 0;
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        HANDLE t = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+        if (!t) continue;
+        if (SuspendThread(t) != static_cast<DWORD>(-1)) {
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (GetThreadContext(t, &c)) {
+                c.Dr0 = job->on ? job->addr[0] : 0;
+                c.Dr1 = job->on ? job->addr[1] : 0;
+                c.Dr2 = job->on ? job->addr[2] : 0;
+                c.Dr3 = job->on ? job->addr[3] : 0;
+                c.Dr7 = dr7;
+                c.Dr6 = 0;
+                if (SetThreadContext(t, &c)) ++done;
+            }
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+    }
+    CloseHandle(snap);
+    return static_cast<DWORD>(done);
+}
+
+int runArm(ArmJob& job) {
+    HANDLE t = CreateThread(nullptr, 0, armThread, &job, 0, nullptr);
+    if (!t) return 0;
+    WaitForSingleObject(t, 10000);
+    DWORD n = 0;
+    GetExitCodeThread(t, &n);
+    CloseHandle(t);
+    return static_cast<int>(n);
+}
+
+void traceStop() {
+    if (!g_armed && !g_veh) return;
+    ArmJob job{{0, 0, 0, 0}, false};
+    runArm(job);
+    g_armed = false;
+    for (int i = 0; i < 200 && g_inHandler.load(); ++i) Sleep(5);
+    if (g_veh) {
+        RemoveVectoredExceptionHandler(g_veh);
+        g_veh = nullptr;
+    }
+}
+
+void traceTick() {
+    if (!g_trace || !g_sitesOk) return;
+    int total = g_hitCount.load();
+    if (total > kMaxHits) total = kMaxHits;
+    static const char* names[] = {"heard +0x1C0 current", "heard +0x1D0 requested", "heard +0x38C state",
+                                  "vehicle +0x1C0 current"};
+    for (; g_hitsLogged < total; ++g_hitsLogged) {
+        Hit& h = g_hits[g_hitsLogged];
+        logf("trace %s = 0x%llX by rva 0x%llX; stack rvas 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
+             names[h.which], h.value, h.rip, h.ret[0], h.ret[1], h.ret[2], h.ret[3], h.ret[4], h.ret[5]);
+    }
+    DWORD now = GetTickCount();
+    if (now < g_nextArmCheck) return;
+    g_nextArmCheck = now + 1000;
+    if (!inRadioVehicle()) return;
+    Radio r;
+    if (!findRadio(0, r) || r.emitter == g_armedEmitter) return;
+    if (!g_veh) {
+        auto base = static_cast<unsigned char*>(getGameBase());
+        auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+        g_imgLo = reinterpret_cast<uintptr_t>(base);
+        g_imgHi = g_imgLo + nt->OptionalHeader.SizeOfImage;
+        g_veh = AddVectoredExceptionHandler(1, watchHandler);
+    }
+    g_watch[0] = reinterpret_cast<uint64_t>(r.emitter + 0x1C0);
+    g_watch[1] = reinterpret_cast<uint64_t>(r.emitter + 0x1D0);
+    g_watch[2] = reinterpret_cast<uint64_t>(r.emitter + 0x38C);
+    g_watch[3] = r.vehicle && r.vehicle != r.emitter ? reinterpret_cast<uint64_t>(r.vehicle + 0x1C0) : 0;
+    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true};
+    int n = runArm(job);
+    g_armed = true;
+    g_armedEmitter = r.emitter;
+    logf("trace: watching heard emitter %p (vehicle's %p) on %d threads; change stations with the game's radio",
+         static_cast<void*>(r.emitter), static_cast<void*>(r.vehicle), n);
+}
+
 // ---- mouse capture -----------------------------------------------------------------------------------------
 
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
@@ -322,7 +514,10 @@ void stopHookThread() {
 }
 
 // Runs on the script thread before a hot reload unloads the plugin, outside the loader lock.
-void onUnload() { stopHookThread(); }
+void onUnload() {
+    traceStop();
+    stopHookThread();
+}
 
 // ---- keyboard ----------------------------------------------------------------------------------------------
 
@@ -463,6 +658,7 @@ void scriptMain() {
                 if (!want && slots[sel].station != current) tuneTo(slots[sel].station);
             }
         }
+        traceTick();
         WAIT(0);
     }
 }
