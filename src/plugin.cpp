@@ -5,7 +5,8 @@
 // is open the mouse is kept from the game, so the camera stays still.
 //
 // Scroll down (or click the right stick) for the On Demand page: the podcasts, see ondemand.h. Space or Y picks the
-// next episode, Shift or X plays and pauses, the right and left mouse buttons or B and A skip back and ahead.
+// next episode, Ctrl the one before, Shift or X plays and pauses, the right and left mouse buttons or B and A skip
+// back and ahead.
 //
 // How it switches. Build 1.0.2.1 has no native for it: the game's own radio list goes straight to the engine.
 // The emitter the player hears (rva 0x4FD4560 on the audio global found from rva 0x4C083B0: the player's own, which
@@ -60,9 +61,9 @@ std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
 std::atomic<long> g_dx{0}, g_dy{0};
 std::atomic<bool> g_scroll{false};   // the mouse wheel is ours: it changes between Radio and On Demand
-std::atomic<bool> g_podKeys{false};  // the On Demand page is up: Space, Shift and the two mouse buttons are ours
-std::atomic<int> g_scrolled{0}, g_spaces{0}, g_shifts{0};
-std::atomic<bool> g_spaceDown{false}, g_shiftDown{false};  // held, and pressed for the wheel
+std::atomic<bool> g_podKeys{false};  // the On Demand page is up: Space, Ctrl, Shift and the two mouse buttons are ours
+std::atomic<int> g_scrolled{0}, g_spaces{0}, g_shifts{0}, g_ctrls{0};
+std::atomic<bool> g_spaceDown{false}, g_shiftDown{false}, g_ctrlDown{false};  // held, and pressed for the wheel
 std::atomic<bool> g_button[2];  // left, right: held, and its press was kept from the game
 std::atomic<int> g_clicks[2];
 std::atomic<DWORD> g_hookThreadId{0};
@@ -1926,9 +1927,10 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUpNow) {
         }
         down = !isUpNow;
     };
-    static bool space = false, shift = false;
+    static bool space = false, shift = false, ctrl = false;
     if (key == VK_SPACE) extra(g_spaceDown, space, g_spaces);
     if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) extra(g_shiftDown, shift, g_shifts);
+    if (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL) extra(g_ctrlDown, ctrl, g_ctrls);
 }
 
 // ---- the wheel ---------------------------------------------------------------------------------------------
@@ -2346,12 +2348,16 @@ void loadLook() {
 }
 
 // RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (tools/cut_logos.py, grey_logos.py)
-int logoFile(unsigned name) {
-    char file[32];
-    snprintf(file, sizeof file, "%08x.png", name);
+int logoFile(const std::string& file) {
     return createTexture((g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file).c_str());
 }
-int stationLogo(int i) { return logoFile(static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i))); }
+int stationLogo(int i) {
+    char file[32];
+    snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    return logoFile(file);
+}
+// tools/cut_podcasts.py
+int showLogo(int show) { return logoFile("pod_" + std::to_string(kShowNumber[show]) + ".png"); }
 
 // One line of text, its capitals centred on (x, y): in the game's font, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
@@ -2434,7 +2440,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         if (all.size() > 1) {
             size_t n = 0;
             while (n < all.size() && all[n] != ep) ++n;
-            hints.push_back(std::string(pad ? "Y" : "SPACE") + ": Next Episode (" + std::to_string(n + 1) + " of " +
+            hints.push_back((pad ? "Y: Next Episode (" : "CTRL / SPACE: Episode (") + std::to_string(n + 1) + " of " +
                             std::to_string(all.size()) + ")");
         }
         hints.push_back(std::string(pad ? "X" : "SHIFT") + (playing ? ": Pause" : ": Play") +
@@ -2701,7 +2707,7 @@ void scriptMain() {
                     ep = p.ep;
                     pick = next.size();
                 }
-                next.push_back({-1, podTextOf(all.front(), 'A'), logoFile(kShowNumber[i]), i});
+                next.push_back({-1, podTextOf(all.front(), 'A'), showLogo(i), i});
             }
             if (next.size() < 2) return false;
             static bool told = false;
@@ -2735,7 +2741,7 @@ void scriptMain() {
             loadLook();
             if (g_key != key) g_keyDown = false;  // the old key's release won't be seen
             for (Slot& slot : slots)
-                if (slot.show >= 0) slot.logo = logoFile(kShowNumber[slot.show]);
+                if (slot.show >= 0) slot.logo = showLogo(slot.show);
                 else if (slot.station != kOff) slot.logo = stationLogo(slot.station);
         }
         combo.tick(open, pods);
@@ -2747,7 +2753,7 @@ void scriptMain() {
                 if (current != kOff && current != podStation()) lastStation = current;
                 touched = -1;
                 if ((current == podStation() && page(true)) || page(false)) {
-                    g_scrolled = g_spaces = g_shifts = 0;
+                    g_scrolled = g_spaces = g_shifts = g_ctrls = 0;
                     g_clicks[0] = g_clicks[1] = 0;
                     g_scroll = g_on[kOnDemand] && podsOk();
                     g_dx = 0;
@@ -2795,14 +2801,15 @@ void scriptMain() {
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
             if (pods) {
-                for (int vk : {VK_SPACE, VK_SHIFT, VK_LSHIFT, VK_RSHIFT}) blockGameKey(vk);
+                for (int vk : {VK_SPACE, VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL}) blockGameKey(vk);
                 const int show = slots[sel].show;
                 const bool next = g_spaces.exchange(0) > 0 || (combo.pressed & PadCombo::kNext);
                 const bool play = g_shifts.exchange(0) > 0 || (combo.pressed & PadCombo::kPlay);
-                if (next && show >= 0) {
+                const bool back = g_ctrls.exchange(0) > 0;
+                if (next != back && show >= 0) {
                     const std::vector<int> all = podEpisodes(show);
-                    const auto it = std::find(all.begin(), all.end(), g_podPick[show]);
-                    if (!all.empty()) g_podPick[show] = it == all.end() || it + 1 == all.end() ? all.front() : it[1];
+                    const size_t n = all.size(), at = std::find(all.begin(), all.end(), g_podPick[show]) - all.begin();
+                    if (n) g_podPick[show] = at == n ? all.front() : all[(at + (next ? 1 : n - 1)) % n];
                 }
                 const int ep = show >= 0 ? g_podPick[show] : -1;
                 if (play && ep >= 0) {
@@ -2853,6 +2860,8 @@ void scriptMain() {
         if (!open && g_spaceDown) blockGameKey(VK_SPACE);  // pressed for the wheel: the game doesn't get the rest of it
         if (!open && g_shiftDown)
             for (int vk : {VK_SHIFT, VK_LSHIFT, VK_RSHIFT}) blockGameKey(vk);
+        if (!open && g_ctrlDown)
+            for (int vk : {VK_CONTROL, VK_LCONTROL, VK_RCONTROL}) blockGameKey(vk);
         filterScreen(open && g_on[kFilter]);
         traceTick();
         scanTick();

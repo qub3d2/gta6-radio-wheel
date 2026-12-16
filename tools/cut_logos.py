@@ -1,7 +1,7 @@
 """Cuts station logos out of 16:9 screenshots of the game's radio list (needs Pillow and numpy).
 
 cut_logos.py <out folder> <screenshot>=<five stations, left to right, comma separated, - to skip> ...
-Writes <out>/square/<station name hash, or an On Demand show's number>.png with rounded corners, and <out>/round/<hash>.png: the same logo a little
+Writes <out>/square/<station name hash>.png with rounded corners, and <out>/round/<hash>.png: the same logo a little
 smaller on a round badge, its edge colours carried on to the rim. The wheel draws the set LogoShape in RadioWheel.ini names.
 """
 import os
@@ -34,16 +34,10 @@ HASH = {
     "VRock": 0xC93A6878,
     "WKTT": 0x8AA15692,
     "Worldwide": 0xACBC6409,
-    # On Demand shows have no name hash: the number their episodes' text numbers start with
-    "DrunkKings": 10,
-    "VCTrueStories": 11,
-    "FinalAct": 12,
-    "SafeTrap": 13,
-    "FuckMarryMurder": 14,
 }
 N = 160
 FIT = 0.80  # the square logo's side on the round badge
-FITS = {"SafeTrap": 0.74, "Thrillbilly": 0.96}  # busy up to its edges, with nothing in its corners
+FITS = {"Thrillbilly": 0.96}  # busy up to its edges, with nothing in its corners
 
 
 def mask(draw):
