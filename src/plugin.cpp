@@ -635,7 +635,7 @@ void snapshotSlots(unsigned char* e) {
 }
 
 void traceTick() {
-    if ((g_traceMode != 1 && g_traceMode != 2 && g_traceMode != 7) || !g_sitesOk) return;
+    if ((g_traceMode != 1 && g_traceMode != 2 && g_traceMode != 7 && g_traceMode != 10) || !g_sitesOk) return;
     int total = g_hitCount.load();
     if (total > kMaxHits) total = kMaxHits;
     for (; g_hitsLogged < total; ++g_hitsLogged) {
@@ -643,7 +643,7 @@ void traceTick() {
         logf("trace %s = 0x%llX by rva 0x%llX; stack rvas 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
              g_watchNames[h.which], h.value, h.rip, h.ret[0], h.ret[1], h.ret[2], h.ret[3], h.ret[4], h.ret[5]);
     }
-    if (g_traceMode == 7) return;
+    if (g_traceMode == 7 || g_traceMode == 10) return;
     DWORD now = GetTickCount();
     if (now < g_nextArmCheck) return;
     g_nextArmCheck = now + 100;
@@ -1560,6 +1560,73 @@ void songs9Tick() {
     if (HANDLE th = CreateThread(nullptr, 0, songs9Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
+
+// ---- Trace=10: read watchpoints on every copy of the song now playing (WatchText= in the ini) -----------------
+char g_watch10Text[128];
+
+void copiesInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found, int& n) {
+    __try {
+        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
+        size_t len = strlen(g_watch10Text), size = mbi.RegionSize;
+        for (size_t i = 1; i + len + 1 < size && n < 4 && !g_stopWork; ++i) {
+            if (b[i - 1] != 0 || b[i] != static_cast<unsigned char>(g_watch10Text[0])) continue;
+            if (_strnicmp(reinterpret_cast<const char*>(b + i), g_watch10Text, len) == 0 && b[i + len] == 0)
+                found[n++] = b + i;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+DWORD WINAPI watch10Thread(LPVOID) {
+    Worker worker;
+    const unsigned char* found[4] = {};
+    int n = 0;
+    auto p = reinterpret_cast<unsigned char*>(0x1000000000ull);
+    MEMORY_BASIC_INFORMATION mbi;
+    while (n < 4 && VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x2000000000ull &&
+           !g_stopWork) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        if (ok) copiesInRegion(mbi, found, n);
+        if (next <= p) break;
+        p = next;
+    }
+    static char names[4][160];
+    uint64_t dr7 = 0;
+    for (int k = 0; k < n; ++k) {
+        logf("watch10: \"%s\" copy %d at %p", g_watch10Text, k, static_cast<const void*>(found[k]));
+        snprintf(names[k], sizeof names[k], "%s #%d", g_watch10Text, k);
+        g_watch[k] = reinterpret_cast<uint64_t>(found[k]) & ~3ull;
+        g_watchNames[k] = names[k];
+        dr7 |= (1ull << (2 * k)) | (3ull << (16 + 4 * k)) | (3ull << (18 + 4 * k));  // read/write, 4 bytes
+    }
+    if (!dr7 || g_stopWork) {
+        logf("watch10: no copy of \"%s\" found", g_watch10Text);
+        return 0;
+    }
+    ensureVeh();
+    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true, dr7};
+    int threads = runArm(job);
+    g_armed = true;
+    logf("watch10: watching on %d threads; open the game's radio list on that station", threads);
+    return 0;
+}
+
+void watch10Tick() {
+    static bool started = false;
+    if (g_traceMode != 10 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    std::string t = iniGet("RadioWheel", "WatchText", "");
+    if (t.size() < 3) {
+        logf("watch10: set WatchText= to the song now playing");
+        return;
+    }
+    snprintf(g_watch10Text, sizeof g_watch10Text, "%s", t.c_str());
+    if (HANDLE th = CreateThread(nullptr, 0, watch10Thread, nullptr, 0, nullptr)) CloseHandle(th);
+}
+
 void dumpTracks() {
     Radio r;
     if (!findRadio(0, r)) return;
@@ -1861,6 +1928,7 @@ void scriptMain() {
         watch7Tick();
         text8Tick();
         songs9Tick();
+        watch10Tick();
         WAIT(0);
     }
 }
