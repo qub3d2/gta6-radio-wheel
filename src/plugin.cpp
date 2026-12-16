@@ -8,8 +8,9 @@
 // Each vehicle's radio emitter holds the current station (+0x1C0) and a requested one (+0x1D0); the emitter's
 // update (rva 0x2432340) sees them differ, checks the station can take it and retunes, the same path the
 // game's list uses. +0x200 asks for the radio on (1) or off (2), copied into +0x3D7 by that same update.
-// The plugin finds the player vehicle's emitter the way the game's DOES_PLAYER_VEH_HAVE_RADIO code does (rva
-// 0x4C083B0: the audio global, its +0xFA0/+0xFA8 handle, the lookup at rva 0x4FD45B0) and takes the station
+// The plugin asks for the emitter the player hears the way GET_PLAYER_RADIO_STATION_INDEX does (rva 0x4FD4560
+// on the audio global found from rva 0x4C083B0: the vehicle's emitter when its radio is on, else the player's
+// own) and takes the station
 // pointer from the audio global's list (+0x40, count +0x840; GET_RADIO_STATION_NAME's index, rva 0x5335960).
 // Every one of those code sites is compared byte for byte with build 1.0.2.1 before anything is read or
 // written. If the station doesn't change within a few seconds the old values are written back.
@@ -136,7 +137,12 @@ const Site kSites[] = {
     {0x4C083B0, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x3D, 0x4A, 0xF5, 0x05, 0x8B, 0x88, 0xA0, 0x0F, 0x00,
                  0x00, 0x48, 0x8B, 0x90, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0xE3, 0xC1, 0x3C, 0x00, 0x48, 0x85, 0xC0,
                  0x74, 0x08, 0x8A, 0x80, 0xD7, 0x03, 0x00, 0x00}},
-    // the emitter lookup it calls
+    // the emitter the player hears, the one GET_PLAYER_RADIO_STATION_INDEX reads (+0x1C0): the vehicle's when
+    // its radio is on (+0x3D7), otherwise one on the entity at audio global +0xF90 (the player)
+    {0x4FD4560, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x89, 0xA0, 0x0F, 0x00, 0x00, 0x48, 0x8B,
+                 0x96, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0x36, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x80,
+                 0xB8, 0xD7, 0x03, 0x00, 0x00, 0x00, 0x75, 0x11, 0x48, 0x8B, 0x8E, 0x90, 0x0F, 0x00, 0x00}},
+    // the vehicle emitter lookup
     {0x4FD45B0, {0x4C, 0x8B, 0x05, 0x81, 0x28, 0xB8, 0x05, 0xE9, 0x64, 0x00, 0x00, 0x00}},
     // station by index: count at +0x840, pointers at +0x40
     {0x5335960, {0x39, 0x91, 0x40, 0x08, 0x00, 0x00, 0x76, 0x08, 0x89, 0xD0, 0x48, 0x8B, 0x44, 0xC1, 0x40, 0xC3}},
@@ -173,9 +179,11 @@ unsigned char* audioGlobal() {
 }
 
 using LookupFn = unsigned char*(__fastcall*)(uint32_t, void*);
+using HeardFn = unsigned char*(__fastcall*)(void*);
 
 struct Radio {
-    unsigned char* emitter;
+    unsigned char* vehicle;  // the vehicle's emitter, for the log
+    unsigned char* emitter;  // the one the player hears
     unsigned char* station;  // the target station's object; nullptr for "off"
 };
 
@@ -185,7 +193,8 @@ bool findRadio(int target, Radio& r) {
     if (!g) return false;
     uint32_t handle = *reinterpret_cast<uint32_t*>(g + 0xFA0);
     void* ref = *reinterpret_cast<void**>(g + 0xFA8);
-    r.emitter = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
+    r.vehicle = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
+    r.emitter = reinterpret_cast<HeardFn>(g_base + 0x4FD4560)(g);
     if (!r.emitter || !readable(r.emitter, 0x400)) return false;
     r.station = nullptr;
     if (target != kOff) {
@@ -236,9 +245,11 @@ void tuneTo(int target) {
     int32_t oldOnOff = *onOff;
     int from = stationIndex();
     if (g_method == 0)
-        logf("first switch: %d -> %d, emitter %p, requested %p, on/off request %d, station object %p", from,
-             target, static_cast<void*>(r.emitter), static_cast<void*>(oldRequested), oldOnOff,
-             static_cast<void*>(r.station));
+        logf("first switch: %d -> %d, heard emitter %p (vehicle's %p), current %p, requested %p, on/off request "
+             "%d, on %d, state %d, station object %p",
+             from, target, static_cast<void*>(r.emitter), static_cast<void*>(r.vehicle),
+             *reinterpret_cast<void**>(r.emitter + 0x1C0), static_cast<void*>(oldRequested), oldOnOff,
+             r.emitter[0x3D7], *reinterpret_cast<int32_t*>(r.emitter + 0x38C), static_cast<void*>(r.station));
     if (target == kOff) {
         *onOff = 2;
     } else {
