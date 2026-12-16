@@ -431,12 +431,26 @@ LONG CALLBACK watchHandler(EXCEPTION_POINTERS* ep) {
 struct ArmJob {
     uint64_t addr[4];
     bool on;
+    uint64_t dr7 = 0;  // 0: the write watch of Trace=1
+};
+
+const char* g_watchNames[4] = {"heard +0x1C0 current", "heard +0x1D0 requested", "heard +0x38C state",
+                               "vehicle +0x1C0 current"};
+
+// Background workers check g_stopWork and are waited for before the plugin unloads.
+std::atomic<bool> g_stopWork{false};
+std::atomic<int> g_workers{0};
+struct Worker {
+    Worker() { g_workers.fetch_add(1); }
+    ~Worker() { g_workers.fetch_sub(1); }
 };
 
 DWORD WINAPI armThread(LPVOID param) {
     auto job = static_cast<ArmJob*>(param);
     DWORD64 dr7 = 0;
-    if (job->on) {
+    if (job->on && job->dr7) {
+        dr7 = job->dr7;
+    } else if (job->on) {
         dr7 = 1 | (1ull << 16) | (2ull << 18)      // DR0: write, 8 bytes
             | 4 | (1ull << 20) | (2ull << 22)      // DR1: write, 8 bytes
             | 16 | (1ull << 24) | (3ull << 26)     // DR2: write, 4 bytes
@@ -479,6 +493,15 @@ int runArm(ArmJob& job) {
     GetExitCodeThread(t, &n);
     CloseHandle(t);
     return static_cast<int>(n);
+}
+
+void ensureVeh() {
+    if (g_veh) return;
+    auto base = static_cast<unsigned char*>(getGameBase());
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    g_imgLo = reinterpret_cast<uintptr_t>(base);
+    g_imgHi = g_imgLo + nt->OptionalHeader.SizeOfImage;
+    g_veh = AddVectoredExceptionHandler(1, watchHandler);
 }
 
 void traceStop() {
@@ -552,16 +575,15 @@ void snapshotSlots(unsigned char* e) {
 }
 
 void traceTick() {
-    if ((g_traceMode != 1 && g_traceMode != 2) || !g_sitesOk) return;
+    if ((g_traceMode != 1 && g_traceMode != 2 && g_traceMode != 7) || !g_sitesOk) return;
     int total = g_hitCount.load();
     if (total > kMaxHits) total = kMaxHits;
-    static const char* names[] = {"heard +0x1C0 current", "heard +0x1D0 requested", "heard +0x38C state",
-                                  "vehicle +0x1C0 current"};
     for (; g_hitsLogged < total; ++g_hitsLogged) {
         Hit& h = g_hits[g_hitsLogged];
         logf("trace %s = 0x%llX by rva 0x%llX; stack rvas 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
-             names[h.which], h.value, h.rip, h.ret[0], h.ret[1], h.ret[2], h.ret[3], h.ret[4], h.ret[5]);
+             g_watchNames[h.which], h.value, h.rip, h.ret[0], h.ret[1], h.ret[2], h.ret[3], h.ret[4], h.ret[5]);
     }
+    if (g_traceMode == 7) return;
     DWORD now = GetTickCount();
     if (now < g_nextArmCheck) return;
     g_nextArmCheck = now + 100;
@@ -570,13 +592,7 @@ void traceTick() {
     if (!findRadio(0, r)) return;
     snapshotSlots(r.emitter);
     if (g_traceMode != 1 || r.emitter == g_armedEmitter) return;
-    if (!g_veh) {
-        auto base = static_cast<unsigned char*>(getGameBase());
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
-        g_imgLo = reinterpret_cast<uintptr_t>(base);
-        g_imgHi = g_imgLo + nt->OptionalHeader.SizeOfImage;
-        g_veh = AddVectoredExceptionHandler(1, watchHandler);
-    }
+    ensureVeh();
     g_watch[0] = reinterpret_cast<uint64_t>(r.emitter + 0x1C0);
     g_watch[1] = reinterpret_cast<uint64_t>(r.emitter + 0x1D0);
     g_watch[2] = reinterpret_cast<uint64_t>(r.emitter + 0x38C);
@@ -664,7 +680,7 @@ bool scanRegion(const MEMORY_BASIC_INFORMATION& mbi, ScanState& st) {
     __try {
         auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
         size_t n = mbi.RegionSize / 4;
-        for (size_t i = 0; i < n && st.total < 220; ++i) {
+        for (size_t i = 0; i < n && st.total < 220 && !g_stopWork; ++i) {
             uint32_t v = w[i];
             if (!(st.bloom[(v & 0xFFFF) >> 6] >> (v & 63) & 1)) continue;
             for (size_t k = 0; k < st.nkeys; ++k) {
@@ -681,6 +697,7 @@ bool scanRegion(const MEMORY_BASIC_INFORMATION& mbi, ScanState& st) {
 }
 
 DWORD WINAPI scanThread(LPVOID) {
+    Worker worker;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> keys = g_scanKeys;
     keys.push_back(0x47585432);  // "2TXG"
@@ -694,7 +711,7 @@ DWORD WINAPI scanThread(LPVOID) {
     uint64_t bytes = 0;
     unsigned char* p = nullptr;
     MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && st.total < 220) {
+    while (VirtualQuery(p, &mbi, sizeof mbi) && st.total < 220 && !g_stopWork) {
         unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
         bool ok = mbi.State == MEM_COMMIT &&
                   !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
@@ -886,7 +903,7 @@ bool findTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, std::vector<TextHit>*
     __try {
         auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
         size_t n = mbi.RegionSize;
-        for (size_t i = 0; i + 32 < n; ++i) {
+        for (size_t i = 0; i + 32 < n && !g_stopWork; ++i) {
             for (int k = 0; k < 5; ++k) {
                 const char* t = kKnownText[k];
                 if (b[i] != static_cast<unsigned char>(t[0]) || perText[k] >= 6) continue;
@@ -929,6 +946,7 @@ void findKnownText() {
 }
 
 DWORD WINAPI solveThread(LPVOID) {
+    Worker worker;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> keys = g_scanKeys;
     SolveState st{keys.data(), keys.size(), nullptr};
@@ -985,7 +1003,7 @@ bool anchorSolve(TextTable& t, const unsigned char* anchor) {
         if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 15), sample[k], 2)) return false;
     const unsigned char* best = nullptr;
     int bestScore = 0;
-    for (size_t i = 0; i < t.count; ++i) {
+    for (size_t i = 0; i < t.count && !g_stopWork; ++i) {
         uint32_t v[2];
         if (!readU32s(t.entries + 2 * i, v, 2)) return false;
         const unsigned char* b = anchor - v[1];
@@ -1015,6 +1033,7 @@ uint32_t keyForAddress(const unsigned char* at) {
 }
 
 DWORD WINAPI solve5Thread(LPVOID) {
+    Worker worker;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> keys = g_scanKeys;
     SolveState st{keys.data(), keys.size(), nullptr};
@@ -1156,6 +1175,7 @@ void readTrackList(uint32_t stationKey) {
 }
 
 DWORD WINAPI solve6Thread(LPVOID param) {
+    Worker worker;
     uint32_t currentKey = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(param));
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::vector<uint32_t> keys = g_scanKeys;
@@ -1203,7 +1223,7 @@ DWORD WINAPI solve6Thread(LPVOID param) {
             }
         }
         // the hit's own entry, whichever it is
-        for (size_t i = 0; i < t.count; i += 1) {
+        for (size_t i = 0; i < t.count && !g_stopWork; i += 1) {
             uint32_t v[2];
             if (!readU32s(t.entries + 2 * i, v, 2)) break;
             const unsigned char* b = h.at - v[1];
@@ -1249,6 +1269,68 @@ void solve6Tick() {
     if (HANDLE th = CreateThread(nullptr, 0, solve6Thread, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(key)), 0,
                                  nullptr))
         CloseHandle(th);
+}
+
+
+// Trace=7: read watchpoints on text the radio display shows, to catch the game's text lookup in the act.
+// Exact strings (0 before and after) in the text blocks (0x18_0000_0000..0x19_0000_0000).
+const char* const kWatchText[] = {"Stockyard FM", "Emerge", "FISCHERSPOONER", "UNDERSCORES"};
+
+bool exactTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
+    __try {
+        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize;
+        for (size_t i = 1; i + 32 < n && !g_stopWork; ++i) {
+            if (b[i - 1] != 0) continue;
+            for (int k = 0; k < 4; ++k) {
+                if (found[k]) continue;
+                size_t len = strlen(kWatchText[k]);
+                if (b[i] == static_cast<unsigned char>(kWatchText[k][0]) && memcmp(b + i, kWatchText[k], len) == 0 &&
+                    b[i + len] == 0)
+                    found[k] = b + i;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return true;
+}
+
+DWORD WINAPI watch7Thread(LPVOID) {
+    Worker worker;
+    const unsigned char* found[4] = {};
+    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
+        if (ok) exactTextInRegion(mbi, found);
+        if (next <= p) break;
+        p = next;
+    }
+    uint64_t dr7 = 0;
+    for (int k = 0; k < 4; ++k) {
+        logf("watch7: \"%s\" at %p", kWatchText[k], static_cast<const void*>(found[k]));
+        g_watch[k] = reinterpret_cast<uint64_t>(found[k]) & ~3ull;
+        g_watchNames[k] = kWatchText[k];
+        // enable k, read/write (11), 4 bytes (11)
+        if (found[k]) dr7 |= (1ull << (2 * k)) | (3ull << (16 + 4 * k)) | (3ull << (18 + 4 * k));
+    }
+    if (!dr7 || g_stopWork) return 0;
+    ensureVeh();
+    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true, dr7};
+    int n = runArm(job);
+    g_armed = true;
+    logf("watch7: watching on %d threads; switch away from Stockyard FM and back with the game's radio", n);
+    return 0;
+}
+
+void watch7Tick() {
+    static bool started = false;
+    if (g_traceMode != 7 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    if (HANDLE th = CreateThread(nullptr, 0, watch7Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
 void dumpTracks() {
@@ -1335,6 +1417,8 @@ void stopHookThread() {
 
 // Runs on the script thread before a hot reload unloads the plugin, outside the loader lock.
 void onUnload() {
+    g_stopWork = true;
+    for (int i = 0; i < 400 && g_workers.load(); ++i) Sleep(25);
     traceStop();
     stopHookThread();
 }
@@ -1483,6 +1567,7 @@ void scriptMain() {
         solveTick();
         solve5Tick();
         solve6Tick();
+        watch7Tick();
         WAIT(0);
     }
 }
