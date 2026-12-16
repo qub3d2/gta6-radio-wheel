@@ -1825,11 +1825,11 @@ void stopHookThread() {
 
 // Runs on the script thread before a hot reload unloads the plugin, outside the loader lock.
 void slowDown(bool on);
-void filterScreen(bool on);
+void stopFilter();
 
 void onUnload() {
     slowDown(false);
-    filterScreen(false);
+    stopFilter();
     g_stopWork = true;
     for (int i = 0; i < 400 && g_workers.load(); ++i) Sleep(25);
     traceStop();
@@ -1852,7 +1852,7 @@ struct Slot {
 };
 
 bool g_on[kSwitches];
-float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds
+float g_num[kNumbers];  // percentages as 0..1, FadeTime and FilterFade in milliseconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
@@ -2062,7 +2062,7 @@ void loadLook() {
         double d = strtod(t.c_str(), &end);
         if (end == t.c_str() || !(d >= -1e6 && d <= 1e6)) d = v.def;
         d = (std::min)((std::max)(d, static_cast<double>(v.min)), static_cast<double>(v.max));
-        g_num[i] = static_cast<float>(i == kFadeTime ? d : d / 100);
+        g_num[i] = static_cast<float>(i == kFadeTime || i == kFilterFade ? d : d / 100);
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
@@ -2211,24 +2211,37 @@ Hash filterEffect() {
     return h + (h << 15);
 }
 
-// Called each frame the wheel is open, and once as it closes.
+void stopFilter() {
+    if (g_filterOn) GRAPHICS::_ANIMPOSTFX_STOP_STACKHASH_POSTFX(g_filterOn);
+    g_filterOn = 0;
+}
+
+// Called each frame. The effect fades in by itself (250 ms) but ends at once when stopped, so its strength is brought
+// down first; the wheel opened again meanwhile brings it back up from there.
 void filterScreen(bool on) {
-    static ULONGLONG started = 0;
-    if (!on) {
-        if (g_filterOn) GRAPHICS::_ANIMPOSTFX_STOP_STACKHASH_POSTFX(g_filterOn);
-        g_filterOn = 0;
-        return;
-    }
+    static ULONGLONG started = 0, last = 0;
+    static float level = 0, sent = -1;  // 0..1 of FilterStrength; the strength last given to the game
+    const ULONGLONG now = GetTickCount64();
+    const float step = g_num[kFilterFade] > 0 ? (std::min)(static_cast<float>(now - last) / g_num[kFilterFade], 1.0f) : 1.0f;
+    last = now;
     if (!g_filterOn) {
+        if (!on) return;
         const Hash effect = filterEffect();
         if (GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
         GRAPHICS::_ANIMPOSTFX_PLAY_TAG(effect);
         g_filterOn = effect;
-        started = GetTickCount64();
+        started = now;
+        level = 1;
+        sent = -1;
+    } else {
+        level = on ? (std::min)(level + step, 1.0f) : level - step;
+        if (level <= 0) return stopFilter();
     }
-    if (g_num[kFilterStrength] < 0.995f) GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), g_num[kFilterStrength]);
+    const float strength = level * level * (3 - 2 * level) * g_num[kFilterStrength];  // eased at both ends
+    if (strength != sent) GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), strength);
+    sent = strength;
     static bool told = false;
-    if (!told && GetTickCount64() - started > 500) {
+    if (!told && on && now - started > 500) {
         told = true;
         logf("filter: effect %08X %s", static_cast<unsigned>(g_filterOn),
              GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterOn) ? "plays" : "was started but isn't playing");
@@ -2367,7 +2380,6 @@ void scriptMain() {
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
             slowDown(true);
-            filterScreen(g_on[kFilter]);
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f);
             if (!want || !inRadioVehicle()) {
@@ -2375,10 +2387,10 @@ void scriptMain() {
                 holdCamera(false);
                 open = false;
                 slowDown(false);
-                filterScreen(false);
                 if (!want && slots[sel].station != current) tuneTo(slots[sel].station);
             }
         }
+        filterScreen(open && g_on[kFilter]);
         traceTick();
         scanTick();
         solveTick();

@@ -6,7 +6,7 @@ enum Page { kLogos, kRing, kText, kWheel, kPages };
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kFilterFade, kNumbers
 };
 struct Number {
     const char* key;
@@ -30,6 +30,7 @@ const Number kNumber[kNumbers] = {
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
     {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
     {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 100, 10, 100, 10},
+    {"FilterFade", kWheel, "Filter Fade Out", "In milliseconds. 0: the filter ends at once", 250, 0, 1000, 50},
 };
 
 // Choices of two words, the first one the default.
