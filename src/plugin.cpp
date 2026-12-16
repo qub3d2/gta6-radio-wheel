@@ -2189,6 +2189,50 @@ void slowDown(bool on) {
     g_slowed = want;
 }
 
+// The controller's way in: hold LB, then D-pad Left. Alone, LB is the game's weapon wheel and D-pad Left its radio menu,
+// so the combo is kept from the game until both are let go, and the right stick until it's back in the middle.
+// blockGamePad is a local addition to ViceHook (C:\gta\vicehook); without it the combo is off.
+class PadCombo {
+public:
+    bool held = false;       // the combo is down: the wheel should be open
+    VhPad pad{};
+
+    void tick(bool open) {
+        static const auto block = reinterpret_cast<void (*)(WORD, BOOL)>(
+            GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "blockGamePad"));
+        static bool told = false;
+        if (!block && !told) logf("this ViceHook.dll has no blockGamePad: LB + D-pad Left is off");
+        told = true;
+        if (!getPadState(&pad)) pad = {};
+        const bool lb = pad.buttons & kLB, left = pad.buttons & kLeft;
+        const ULONGLONG now = GetTickCount64();
+        if (!lb) armed_ = false;
+        else if (!left) armed_ = true;  // LB first: D-pad Left first is the game's own menu
+        const bool usable = block && g_on[kPadCombo];
+        held = usable && armed_ && left;
+        if (!block) return;
+        if (open) {
+            blocking_ = lb || left;
+            closedAt_ = now;
+        }
+        if (!lb && !left) blocking_ = false;
+        // a stick still pushed as the wheel closes would jerk the camera
+        if (!open && (std::abs(static_cast<int>(pad.thumbRX)) + std::abs(static_cast<int>(pad.thumbRY)) < 9000 ||
+                      now - closedAt_ > 1000))
+            closedAt_ = 0;
+        WORD buttons = blocking_ ? kLB | kLeft : 0;
+        // ahead of the press, so that the game never sees its first frame
+        if (usable && armed_ && inRadioVehicle()) buttons |= kLeft;
+        if (buttons || closedAt_) block(buttons, closedAt_ != 0);
+    }
+
+private:
+    static constexpr WORD kLB = 0x0100, kLeft = 0x0004;  // XINPUT_GAMEPAD_LEFT_SHOULDER, _DPAD_LEFT
+    bool armed_ = false;
+    bool blocking_ = false;
+    ULONGLONG closedAt_ = 0;  // last time the wheel was open; 0: the stick is the game's
+};
+
 // RadioWheel.ini was saved since the last look (by hand, or by the Menyoo page, menyoo/menu.cpp).
 bool settingsChanged() {
     static ULONGLONG next = 0;
@@ -2216,6 +2260,7 @@ void scriptMain() {
     std::vector<Slot> slots;
     int sel = 0, current = kOff;
     float px = 0, py = 0;
+    PadCombo combo;
 
     for (;;) {
         if (settingsChanged()) {
@@ -2226,7 +2271,8 @@ void scriptMain() {
             for (Slot& slot : slots)
                 if (slot.station != kOff) slot.logo = stationLogo(slot.station);
         }
-        bool want = g_keyDown.load();
+        combo.tick(open);
+        bool want = g_keyDown.load() || combo.held;
         if (!open && want) {
             if (inRadioVehicle()) {
                 int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
@@ -2257,13 +2303,10 @@ void scriptMain() {
             float dx = static_cast<float>(g_dx.exchange(0)), dy = static_cast<float>(g_dy.exchange(0));
             px += dx * g_mouseScale;
             py += dy * g_mouseScale;
-            VhPad pad;
-            if (getPadState(&pad)) {
-                float sx = pad.thumbRX / 32767.0f, sy = -pad.thumbRY / 32767.0f;
-                if (sx * sx + sy * sy > 0.35f * 0.35f) {
-                    px = sx * 100;
-                    py = sy * 100;
-                }
+            float sx = combo.pad.thumbRX / 32767.0f, sy = -combo.pad.thumbRY / 32767.0f;
+            if (sx * sx + sy * sy > 0.35f * 0.35f) {
+                px = sx * 100;
+                py = sy * 100;
             }
             float len = std::sqrt(px * px + py * py);
             if (len > 100) {
