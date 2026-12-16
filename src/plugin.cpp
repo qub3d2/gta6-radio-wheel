@@ -1830,9 +1830,10 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUpNow) {
 struct Slot {
     int station;  // index, or kOff
     std::string label;
+    int logo = -1;  // texture, or -1: none, its number is shown
 };
 
-int g_texDisc = -1, g_texSlot = -1, g_texSel = -1;
+int g_texDisc = -1, g_texTile = -1, g_texSel = -1;
 
 float windowAspect() {  // width / height of the game window
     HWND w = GetForegroundWindow();
@@ -2004,31 +2005,47 @@ std::string stationLabel(int i) {
     return "Station " + std::to_string(i + 1);
 }
 
+// RadioWheel\logos\<name hash>.png (tools/cut_logos.py); the same path again costs nothing.
+int stationLogo(int i) {
+    char file[32];
+    snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    return createTexture((g_dir + "RadioWheel\\logos\\" + file).c_str());
+}
+
 void drawWheel(const std::vector<Slot>& slots, int sel, int current) {
     const float aspect = windowAspect();
     const float cy = 0.5f, cx = 0.5f;
-    const float R = 0.30f;                   // ring radius, as a fraction of window height
+    const float R = 0.355f;                  // ring radius, as a fraction of window height
     const float discH = 0.86f;               // disc diameter, fraction of height
-    const float badgeH = 0.085f, selH = 0.11f;
+    const float badgeH = 0.066f, selH = 0.088f;  // 23 squares at this radius just clear each other
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
 
     if (g_texDisc >= 0) drawImage(g_texDisc, cx - toX(discH / 2), cy - discH / 2, toX(discH), discH, 1.0f);
     else drawRect(cx - toX(discH / 2), cy - discH / 2, toX(discH), discH, 0x0A0C14C0);
 
     const int n = static_cast<int>(slots.size());
-    for (int i = 0; i < n; ++i) {
+    auto badge = [&](int i) {
         float a = -kPi / 2 + 2 * kPi * i / n;
         float x = cx + toX(R * std::cos(a)), y = cy + R * std::sin(a);
         bool isSel = i == sel;
         float h = isSel ? selH : badgeH;
-        int tex = isSel ? g_texSel : g_texSlot;
-        if (tex >= 0) drawImage(tex, x - toX(h / 2), y - h / 2, toX(h), h, 1.0f);
-        else drawRect(x - toX(h / 2), y - h / 2, toX(h), h, isSel ? 0xFA548CF0 : 0x282E3CD0);
-        // short label inside the badge: the station's number, or OFF
-        std::string tag = slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1);
-        drawText(tag.c_str(), x, y - 0.016f, isSel ? 0.030f : 0.024f, 0xFFFFFFFF, 1);
+        auto square = [&](int tex, float size, uint32_t color) {
+            if (tex >= 0) drawImage(tex, x - toX(size / 2), y - size / 2, toX(size), size, 1.0f);
+            else drawRect(x - toX(size / 2), y - size / 2, toX(size), size, color);
+        };
+        if (isSel) square(g_texSel, h + 0.007f, 0xFFFFFFFF);
+        if (slots[i].logo >= 0) {
+            square(slots[i].logo, h, 0);
+        } else {
+            square(g_texTile, h, 0x282E3CF0);
+            std::string tag = slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1);
+            drawText(tag.c_str(), x, y - 0.016f, isSel ? 0.030f : 0.024f, 0xFFFFFFFF, 1);
+        }
         if (slots[i].station == current) drawRect(x - toX(0.012f), y + h / 2 + 0.006f, toX(0.024f), 0.005f, 0xFFFFFFC0);
-    }
+    };
+    for (int i = 0; i < n; ++i)
+        if (i != sel) badge(i);
+    badge(sel);  // larger, so over its neighbours
     // the picked station's name in the middle, then its song and artist, shrunk to fit inside the ring
     const Slot& s = slots[sel];
     auto line = [&](const std::string& t, float y, float size, uint32_t color) {
@@ -2060,8 +2077,8 @@ void drawWheel(const std::vector<Slot>& slots, int sel, int current) {
 void scriptMain() {
     std::string assets = g_dir + "RadioWheel\\";
     g_texDisc = createTexture((assets + "disc.png").c_str());
-    g_texSlot = createTexture((assets + "slot.png").c_str());
-    g_texSel = createTexture((assets + "slot_sel.png").c_str());
+    g_texTile = createTexture((assets + "tile.png").c_str());
+    g_texSel = createTexture((assets + "tile_sel.png").c_str());
     g_sitesOk = checkSites();
     logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
          g_method == 0 ? "auto" : g_method == 1 ? "none" : "list", g_sitesOk ? "matches 1.0.2.1" : "unknown",
@@ -2080,7 +2097,7 @@ void scriptMain() {
                 if (count > 0 && count < 64) {
                     slots.clear();
                     slots.push_back({kOff, offLabel()});
-                    for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i)});
+                    for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i), stationLogo(i)});
                     current = heardStation();
                     sel = 0;
                     for (size_t i = 0; i < slots.size(); ++i)

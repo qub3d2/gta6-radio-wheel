@@ -1,8 +1,8 @@
 """Draws the radio wheel's images as PNGs (no third-party modules).
 
 disc.png       the wheel's translucent background with a thin outer ring
-slot.png       a station's round badge
-slot_sel.png   the highlighted badge
+tile.png       a station's rounded square, for one without a logo
+tile_sel.png   the frame behind the picked one
 """
 import os
 import struct
@@ -64,15 +64,14 @@ def disc(size):
     return px
 
 
-def badge(size, fill_rgba, rim_rgba):
-    c = size / 2
-    r_out = c - 2
-    rim_w = size * 0.07
+def tile(size, radius, fill_rgba):
+    """A rounded square: behind a logo, or (white, drawn a little larger) the picked station's frame."""
+    c, h = size / 2, size / 2 - 1
+    def inside(u, v):
+        dx, dy = max(abs(u - c) - (h - radius), 0), max(abs(v - c) - (h - radius), 0)
+        return abs(u - c) <= h and abs(v - c) <= h and dx * dx + dy * dy <= radius * radius
     def px(x, y):
-        inner = coverage(lambda u, v: ((u - c) ** 2 + (v - c) ** 2) ** 0.5 <= r_out - rim_w, x, y)
-        rim = coverage(lambda u, v: r_out - rim_w < ((u - c) ** 2 + (v - c) ** 2) ** 0.5 <= r_out, x, y)
-        col = (fill_rgba[0], fill_rgba[1], fill_rgba[2], fill_rgba[3] * inner)
-        col = over(col, (rim_rgba[0], rim_rgba[1], rim_rgba[2], rim_rgba[3] * rim))
+        col = (*fill_rgba[:3], fill_rgba[3] * coverage(inside, x, y))
         return bytes(int(round(v * 255)) for v in col)
     return px
 
@@ -80,8 +79,8 @@ def badge(size, fill_rgba, rim_rgba):
 def main(out):
     os.makedirs(out, exist_ok=True)
     png(os.path.join(out, "disc.png"), 512, 512, disc(512))
-    png(os.path.join(out, "slot.png"), 128, 128, badge(128, (0.16, 0.18, 0.24, 0.85), (0.85, 0.87, 0.95, 0.70)))
-    png(os.path.join(out, "slot_sel.png"), 128, 128, badge(128, (0.98, 0.33, 0.55, 0.95), (1.0, 1.0, 1.0, 1.0)))
+    png(os.path.join(out, "tile.png"), 128, 128, tile(128, 14, (0.16, 0.18, 0.24, 0.95)))
+    png(os.path.join(out, "tile_sel.png"), 128, 128, tile(128, 15, (1.0, 1.0, 1.0, 1.0)))
 
 
 if __name__ == "__main__":
