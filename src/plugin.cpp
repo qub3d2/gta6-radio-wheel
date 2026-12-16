@@ -874,7 +874,7 @@ bool findTableInRegion(const MEMORY_BASIC_INFORMATION& mbi, SolveState& st) {
 
 
 // Known text from the user's game (Stockyard FM, and the two songs that played on it): where it sits in memory.
-const char* const kKnownText[] = {"Across That Fine Line", "One Night/All Night", "NATION OF LANGUAGE", "JUSTICE",
+const char* const kKnownText[] = {"Across That Fine Line", "Tojo", "KOKOROKO", "Leonida Jazz",
                                   "Stockyard FM"};
 
 struct TextHit {
@@ -1077,6 +1077,178 @@ void solve5Tick() {
     for (int i = 0; i < count && i < 64; ++i)
         g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
     if (HANDLE th = CreateThread(nullptr, 0, solve5Thread, nullptr, 0, nullptr)) CloseHandle(th);
+}
+
+
+// Trace=6: anchor with every known string (and the current station's own key against "Stockyard FM"), then read
+// the station's track list: sorted pairs {station key, track key}.
+uint32_t offsetOfKey(const TextTable& t, uint32_t key) {
+    for (size_t i = 0; i < t.count; ++i) {
+        uint32_t v[2];
+        if (!readU32s(t.entries + 2 * i, v, 2)) return ~0u;
+        if (v[0] == key) return v[1];
+    }
+    return ~0u;
+}
+
+int scoreBase(const TextTable& t, const unsigned char* b) {
+    int score = 0;
+    for (size_t k = 0; k < 16; ++k) {
+        uint32_t v[2];
+        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 15), v, 2)) return 0;
+        if (!cleanTextAt(b + v[1]).empty()) ++score;
+    }
+    return score;
+}
+
+bool findPairsInRegion(const MEMORY_BASIC_INFORMATION& mbi, uint32_t stationKey, const uint32_t** out) {
+    __try {
+        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize / 4;
+        for (size_t i = 4; i + 6 < n; i += 2) {
+            // {key, h} pairs, h ascending, and at least two of the four neighbours' keys equal to some key
+            if (w[i] != stationKey) continue;
+            if (!(w[i - 1] < w[i + 1] && w[i + 1] < w[i + 3] && w[i - 3] < w[i - 1])) continue;
+            *out = w + i;
+            return true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return false;
+}
+
+void readTrackList(uint32_t stationKey) {
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    const uint32_t* hit = nullptr;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && !hit) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        if (ok) findPairsInRegion(mbi, stationKey, &hit);
+        if (next <= p) break;
+        p = next;
+    }
+    if (!hit) {
+        logf("tracklist: no pair list for station key %08X", stationKey);
+        return;
+    }
+    // walk back to the start of the ascending run, then list the station's entries
+    const uint32_t* lo = hit;
+    for (int i = 0; i < 200000; ++i) {
+        uint32_t a[4];
+        if (!readU32s(lo - 2, a, 4) || !(a[1] < a[3])) break;
+        lo -= 2;
+    }
+    logf("tracklist: pairs start %p (hit %p)", static_cast<const void*>(lo), static_cast<const void*>(hit));
+    int shown = 0, total = 0;
+    for (const uint32_t* e = lo; total < 200000; e += 2, ++total) {
+        uint32_t a[4];
+        if (!readU32s(e, a, 4)) break;
+        if (a[0] == stationKey && shown < 60) {
+            ++shown;
+            logf("tracklist: %08X -> \"%s\"", a[1], lookupText(a[1]).c_str());
+        }
+        if (!(a[1] < a[3])) break;
+    }
+    logf("tracklist: %d pairs, %d for this station", total + 1, shown);
+}
+
+DWORD WINAPI solve6Thread(LPVOID param) {
+    uint32_t currentKey = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(param));
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<uint32_t> keys = g_scanKeys;
+    SolveState st{keys.data(), keys.size(), nullptr};
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    TextTable t;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && !t.entries) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        MEMORY_BASIC_INFORMATION part = mbi;
+        while (ok && findTableInRegion(part, st)) {
+            TextTable c;
+            if (findArray(st.found, c)) {
+                t = c;
+                break;
+            }
+            auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
+            part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
+            part.BaseAddress = const_cast<unsigned char*>(after);
+        }
+        if (next <= p) break;
+        p = next;
+    }
+    if (!t.entries) {
+        logf("text: no entry array");
+        return 0;
+    }
+    findKnownText();
+    uint32_t off = offsetOfKey(t, currentKey);
+    logf("text: entries %p (%zu); current station key %08X has offset %X", static_cast<const void*>(t.entries),
+         t.count, currentKey, off);
+    const unsigned char* best = nullptr;
+    int bestScore = 0;
+    for (auto& h : g_known) {
+        if (h.which == 4 && off != ~0u) {  // "Stockyard FM": the current station's own entry
+            int sc = scoreBase(t, h.at - off);
+            logf("text: anchor \"Stockyard FM\" at %p with its key: start %p scores %d of 16",
+                 static_cast<const void*>(h.at), static_cast<const void*>(h.at - off), sc);
+            if (sc > bestScore) {
+                bestScore = sc;
+                best = h.at - off;
+            }
+        }
+        // the hit's own entry, whichever it is
+        for (size_t i = 0; i < t.count; i += 1) {
+            uint32_t v[2];
+            if (!readU32s(t.entries + 2 * i, v, 2)) break;
+            const unsigned char* b = h.at - v[1];
+            std::string first = cleanTextAt(b + 0);
+            (void)first;
+            uint32_t s0[2];
+            if (!readU32s(t.entries, s0, 2) || cleanTextAt(b + s0[1]).empty()) continue;
+            int sc = scoreBase(t, b);
+            if (sc > bestScore) {
+                bestScore = sc;
+                best = b;
+                logf("text: anchor \"%s\" at %p as entry %zu: start %p scores %d", kKnownText[h.which],
+                     static_cast<const void*>(h.at), i, static_cast<const void*>(b), sc);
+            }
+        }
+    }
+    logf("text: best start %p scores %d of 16", static_cast<const void*>(best), bestScore);
+    if (bestScore >= 12) {
+        t.base = best;
+        g_text = t;
+        for (size_t i = 0; i < keys.size(); ++i)
+            logf("text: station %zu (wheel %zu) key %08X = \"%s\"", i, i + 1, keys[i], lookupText(keys[i]).c_str());
+    }
+    readTrackList(currentKey);
+    for (auto& h : g_known)
+        if (reinterpret_cast<uintptr_t>(h.at) < 0x1000000000ull)
+            for (int k = -4; k < 4; ++k)
+                logf("ui near \"%s\" %p%+d: %s", kKnownText[h.which], static_cast<const void*>(h.at), k * 64,
+                     hexAround(h.at + k * 64, 0, 64).c_str());
+    return 0;
+}
+
+void solve6Tick() {
+    static bool started = false;
+    if (g_traceMode != 6 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+    for (int i = 0; i < count && i < 64; ++i)
+        g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    int cur = stationIndex();
+    uint32_t key = cur >= 0 && cur < count ? static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(cur)) : 0;
+    logf("trace6: current station %d (wheel %d) key %08X", cur, cur + 1, key);
+    if (HANDLE th = CreateThread(nullptr, 0, solve6Thread, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(key)), 0,
+                                 nullptr))
+        CloseHandle(th);
 }
 
 void dumpTracks() {
@@ -1310,6 +1482,7 @@ void scriptMain() {
         scanTick();
         solveTick();
         solve5Tick();
+        solve6Tick();
         WAIT(0);
     }
 }
