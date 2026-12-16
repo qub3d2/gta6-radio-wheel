@@ -1852,7 +1852,7 @@ struct Slot {
 };
 
 bool g_on[kSwitches];
-float g_num[kNumbers];  // percentages as 0..1, FadeTime and FilterFade in milliseconds
+float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
@@ -2062,7 +2062,7 @@ void loadLook() {
         double d = strtod(t.c_str(), &end);
         if (end == t.c_str() || !(d >= -1e6 && d <= 1e6)) d = v.def;
         d = (std::min)((std::max)(d, static_cast<double>(v.min)), static_cast<double>(v.max));
-        g_num[i] = static_cast<float>(i == kFadeTime || i == kFilterFade ? d : d / 100);
+        g_num[i] = static_cast<float>(i == kFadeTime ? d : d / 100);
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
@@ -2196,6 +2196,7 @@ void slowDown(bool on) {
 // itself is on, its effect is already playing: it is left alone, and not stopped with the wheel.
 const Hash kFocusEffect = 0x0CCBB65B;
 Hash g_filterOn = 0;  // the effect started here, 0: none
+Hash g_filterEnding = 0;  // the effect told to finish here; it plays its ending for about a second
 
 Hash filterEffect() {
     const std::string name = iniGet("RadioWheel", "FilterEffect", "");
@@ -2211,37 +2212,39 @@ Hash filterEffect() {
     return h + (h << 15);
 }
 
+// Ends the effect the way Focus ends: the game plays the effect's own ending, then removes it. The native list calls this
+// one FORCE_EXPOSURE_READBACK (a guess there); its code at rva 0x3C088B0 queues the effect player's "finish" command (3).
+// _ANIMPOSTFX_STOP_STACKHASH_POSTFX and _ANIMPOSTFX_STOP_TAG remove the effect at once instead, and turning its strength
+// down makes the colours jump before the brightness follows: a flash.
 void stopFilter() {
-    if (g_filterOn) GRAPHICS::_ANIMPOSTFX_STOP_STACKHASH_POSTFX(g_filterOn);
+    if (!g_filterOn) return;
+    vh::invoke<void>(0x03A0BBFA38903B3Dull, g_filterOn);
+    g_filterEnding = g_filterOn;
     g_filterOn = 0;
 }
 
-// Called each frame. The effect fades in by itself (250 ms) but ends at once when stopped, so its strength is brought
-// down first; the wheel opened again meanwhile brings it back up from there.
+// Called each frame.
 void filterScreen(bool on) {
-    static ULONGLONG started = 0, last = 0;
-    static float level = 0, sent = -1;  // 0..1 of FilterStrength; the strength last given to the game
-    const ULONGLONG now = GetTickCount64();
-    const float step = g_num[kFilterFade] > 0 ? (std::min)(static_cast<float>(now - last) / g_num[kFilterFade], 1.0f) : 1.0f;
-    last = now;
+    static ULONGLONG started = 0;
+    static float sent = 1;  // the strength the game has; starting the effect sets it to 1
+    if (g_filterEnding && !GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterEnding)) g_filterEnding = 0;
+    if (!on) return stopFilter();
     if (!g_filterOn) {
-        if (!on) return;
         const Hash effect = filterEffect();
-        if (GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
+        // Playing already: Focus itself is on, unless it is the ending of the wheel's last one, which starts over.
+        if (effect != g_filterEnding && GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
         GRAPHICS::_ANIMPOSTFX_PLAY_TAG(effect);
         g_filterOn = effect;
-        started = now;
-        level = 1;
-        sent = -1;
-    } else {
-        level = on ? (std::min)(level + step, 1.0f) : level - step;
-        if (level <= 0) return stopFilter();
+        g_filterEnding = 0;
+        started = GetTickCount64();
+        sent = 1;
     }
-    const float strength = level * level * (3 - 2 * level) * g_num[kFilterStrength];  // eased at both ends
-    if (strength != sent) GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), strength);
-    sent = strength;
+    if (g_num[kFilterStrength] != sent) {
+        sent = g_num[kFilterStrength];
+        GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), sent);
+    }
     static bool told = false;
-    if (!told && on && now - started > 500) {
+    if (!told && GetTickCount64() - started > 500) {
         told = true;
         logf("filter: effect %08X %s", static_cast<unsigned>(g_filterOn),
              GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterOn) ? "plays" : "was started but isn't playing");
