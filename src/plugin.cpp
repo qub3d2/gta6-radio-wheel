@@ -45,7 +45,8 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: emitter works
-bool g_trace = false;  // Trace=1: watch the heard emitter's fields and log the game code that writes them
+bool g_trace = false;  // Trace=1: watchpoints plus slot log; Trace=2: slot log only
+int g_traceMode = 0;
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
 std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
@@ -117,7 +118,8 @@ void loadSettings() {
     g_method = 0;
     if (_stricmp(m.c_str(), "none") == 0) g_method = 1;
     if (_stricmp(m.c_str(), "emitter") == 0) g_method = 2;
-    g_trace = atoi(iniGet("RadioWheel", "Trace", "0").c_str()) != 0;
+    g_traceMode = atoi(iniGet("RadioWheel", "Trace", "0").c_str());
+    g_trace = g_traceMode != 0;
 }
 
 // ---- the player vehicle's radio emitter ---------------------------------------------------------------------
@@ -434,6 +436,60 @@ void traceStop() {
     }
 }
 
+
+// Station request slots the emitter's resolver (rva 0x5259E40) picks from each update: 0x18-byte records
+// {station object, u32 sequence, ..., int priority at +0x10}. A list at +0x298 (count +0x294) and slots at
+// +0x428, +0x4F0 and +0x580; the result lands in +0x1D0.
+struct Req {
+    uint64_t station;
+    uint32_t seq, x;
+    int32_t prio;
+    uint32_t tail;
+};
+
+int stationNumber(uint64_t station) {
+    unsigned char* g = audioGlobal();
+    if (!g || !station) return -1;
+    uint32_t count = *reinterpret_cast<uint32_t*>(g + 0x840);
+    for (uint32_t i = 0; i < count && i < 0x100; ++i)
+        if (*reinterpret_cast<uint64_t*>(g + 0x40 + 8 * static_cast<size_t>(i)) == station) return static_cast<int>(i);
+    return -2;
+}
+
+std::string reqText(const Req& r) {
+    char buf[160];
+    snprintf(buf, sizeof buf, "st %d (%llX) seq %u x %u prio %d tail %08X", stationNumber(r.station),
+             static_cast<unsigned long long>(r.station), r.seq, r.x, r.prio, r.tail);
+    return buf;
+}
+
+void snapshotSlots(unsigned char* e) {
+    static std::string last;
+    if (!readable(e, 0x600)) return;
+    Req res, a, b, c, l0{};
+    memcpy(&res, e + 0x1D0, sizeof res);
+    memcpy(&a, e + 0x428, sizeof a);
+    memcpy(&b, e + 0x4F0, sizeof b);
+    memcpy(&c, e + 0x580, sizeof c);
+    uint32_t n = *reinterpret_cast<uint32_t*>(e + 0x294);
+    auto list = *reinterpret_cast<unsigned char**>(e + 0x298);
+    std::string listText = "none";
+    if (n && list && readable(list, sizeof(Req) * (n < 4 ? n : 4))) {
+        listText.clear();
+        for (uint32_t i = 0; i < n && i < 4; ++i) {
+            memcpy(&l0, list + sizeof(Req) * i, sizeof l0);
+            listText += "[" + reqText(l0) + "] ";
+        }
+    }
+    std::string now = "resolved [" + reqText(res) + "] | +0x428 [" + reqText(a) + "] | +0x4F0 [" + reqText(b) +
+                      "] | +0x580 [" + reqText(c) + "] | list n=" + std::to_string(n) + " " + listText +
+                      "| current st " + std::to_string(stationNumber(*reinterpret_cast<uint64_t*>(e + 0x1C0)));
+    if (now != last) {
+        last = now;
+        logf("slots: %s", now.c_str());
+    }
+}
+
 void traceTick() {
     if (!g_trace || !g_sitesOk) return;
     int total = g_hitCount.load();
@@ -447,10 +503,12 @@ void traceTick() {
     }
     DWORD now = GetTickCount();
     if (now < g_nextArmCheck) return;
-    g_nextArmCheck = now + 1000;
+    g_nextArmCheck = now + 100;
     if (!inRadioVehicle()) return;
     Radio r;
-    if (!findRadio(0, r) || r.emitter == g_armedEmitter) return;
+    if (!findRadio(0, r)) return;
+    snapshotSlots(r.emitter);
+    if (g_traceMode != 1 || r.emitter == g_armedEmitter) return;
     if (!g_veh) {
         auto base = static_cast<unsigned char*>(getGameBase());
         auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
