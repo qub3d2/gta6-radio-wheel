@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #pragma warning(push, 0)
 namespace Gdiplus {
@@ -20,7 +21,7 @@ using std::min;
 #pragma comment(lib, "gdi32.lib")
 
 struct TextImage {
-    int w = 0, h = 0, pad = 0;  // pixels; pad: the outline's room on each side
+    int w = 0, h = 0;  // pixels
     std::string path;           // empty: can't be drawn with the font
 };
 
@@ -53,17 +54,37 @@ inline bool fontHas(const std::wstring& font, const wchar_t* family, const std::
     return ok;
 }
 
+// The size of a PNG already there. ViceHook keeps the files of images it has loaded open, also across a plugin
+// reload, so one that exists is used as it is: it can't be written again.
+inline bool pngSize(const std::string& path, int* w, int* h) {
+    HANDLE f = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    unsigned char b[24] = {};
+    DWORD got = 0;
+    bool ok = ReadFile(f, b, sizeof b, &got, nullptr) && got == sizeof b && memcmp(b, "\x89PNG\r\n\x1a\n", 8) == 0;
+    CloseHandle(f);
+    *w = b[18] << 8 | b[19];
+    *h = b[22] << 8 | b[23];
+    return ok && *w > 0 && *h > 0;
+}
+
 // The line `em` pixels high, shrunk to `room` pixels wide if it is longer. `dir` holds font.ttf and gets text\.
 inline TextImage renderText(const std::string& dir, const std::string& utf8, int em, int room) {
     using namespace Gdiplus;
     TextImage r;
     const std::wstring t = widen(utf8), font = widen(dir + "font.ttf");
     const wchar_t* family = L"RadioWheel Font";
-    if (t.empty() || em < 6 || !fontHas(font, family, t)) return r;
+    if (t.empty() || em < 6) return r;
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
     char name[64];
     snprintf(name, sizeof name, "text\\%016llx_%d_%d.png", static_cast<unsigned long long>(hash), em, room);
+    if (pngSize(dir + name, &r.w, &r.h)) {
+        r.path = dir + name;
+        return r;
+    }
+    if (!fontHas(font, family, t)) return r;
 
     ULONG_PTR token = 0;
     GdiplusStartupInput in;
@@ -89,15 +110,15 @@ inline TextImage renderText(const std::string& dir, const std::string& utf8, int
             GraphicsPath path;
             lay(path, size, &box);
             const float line = size * 1.33f;
-            r.pad = static_cast<int>(std::ceil(size * 0.06f)) + 1;
-            r.w = static_cast<int>(std::ceil(box.Width)) + 2 * r.pad;
-            r.h = static_cast<int>(std::ceil(line)) + 2 * r.pad;
+            const int pad = static_cast<int>(std::ceil(size * 0.06f)) + 1;
+            r.w = static_cast<int>(std::ceil(box.Width)) + 2 * pad;
+            r.h = static_cast<int>(std::ceil(line)) + 2 * pad;
             if (box.Width > 0 && r.w < 8192) {
                 Bitmap bmp(r.w, r.h, PixelFormat32bppARGB);
                 Graphics g(&bmp);
                 g.SetSmoothingMode(SmoothingModeAntiAlias);
                 g.SetPixelOffsetMode(PixelOffsetModeHalf);
-                g.TranslateTransform(r.pad - box.X, static_cast<float>(r.pad));
+                g.TranslateTransform(pad - box.X, static_cast<float>(pad));
                 Pen pen(Color(255, 0, 0, 0), size * 0.11f);
                 pen.SetLineJoin(LineJoinRound);
                 g.DrawPath(&pen, &path);
@@ -106,7 +127,11 @@ inline TextImage renderText(const std::string& dir, const std::string& utf8, int
                 g.Flush();
                 static const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
                 CreateDirectoryA((dir + "text").c_str(), nullptr);
-                if (bmp.Save(widen(dir + name).c_str(), &png) == Ok) r.path = dir + name;
+                // written aside and then named, so a file by its name is always whole
+                const std::string part = dir + name + ".part";
+                if (bmp.Save(widen(part).c_str(), &png) == Ok &&
+                    MoveFileExA(part.c_str(), (dir + name).c_str(), MOVEFILE_REPLACE_EXISTING))
+                    r.path = dir + name;
             }
         }
     }

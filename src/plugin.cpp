@@ -2057,6 +2057,7 @@ void wheelText(const std::string& t, float x, float y, float size, float room) {
     struct Line {
         TextImage image;
         int tex = -1;
+        ULONGLONG tried = 0;
     };
     static std::map<std::string, Line> lines;
     RECT c{};
@@ -2065,14 +2066,12 @@ void wheelText(const std::string& t, float x, float y, float size, float room) {
     const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
     const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + t;
-    auto it = lines.find(key);
-    if (it == lines.end()) {
-        Line l;
+    Line& l = lines[key];
+    if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         l.image = renderText(g_dir + "RadioWheel\\", t, em, most);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
-        it = lines.emplace(key, l).first;
+        l.tried = GetTickCount64();
     }
-    const Line& l = it->second;
     if (l.tex >= 0) {  // on whole pixels, as it was rendered
         drawImage(l.tex, std::round(x * W - l.image.w / 2.0f) / W, std::round(y * H - l.image.h / 2.0f) / H,
                   l.image.w / W, l.image.h / H, 1.0f);
