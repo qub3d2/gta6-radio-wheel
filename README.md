@@ -25,11 +25,23 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 |---|---|
 | ![Podcast page with The Safe Trap selected, its episode title and a seek bar](docs/images/on-demand.jpg) | ![The wheel open while walking, with Back Country Radio selected](docs/images/on-foot.jpg) |
 
-| Black and white logos, with the Menyoo page | A station unlocked later in the story |
-|---|---|
-| ![Grey logos beside the Menyoo settings menu](docs/images/menyoo-black-and-white.jpg) | ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
+| A station unlocked later in the story |
+|---|
+| ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
 
-The bottom two were taken during development, so small details differ from the current version.
+### Make it yours
+
+Change the look in game and see it on the wheel right away. Every option is listed under [Customization](#customization).
+
+| Square logos | Ring color |
+|---|---|
+| ![Square station logos beside the Logos page in Menyoo](docs/images/square-logos.jpg) | ![An orange ring around Honey FM beside the Ring Color page in Menyoo](docs/images/ring-color.jpg) |
+
+| Text color | Black and white logos |
+|---|---|
+| ![Red station, artist and song text beside the Text Color page in Menyoo](docs/images/text-color.jpg) | ![Grey logos beside an early Radio Wheel page in Menyoo](docs/images/menyoo-black-and-white.jpg) |
+
+The Thrillbilly and black and white screenshots were taken during development, so small details differ from the current version.
 
 ## Controls
 
@@ -108,7 +120,7 @@ python tools/grey_logos.py path/to/mods/RadioWheel/logos
 
 ## Customization
 
-In game, open Menyoo and go to **Main Menu > Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
+In game, open Menyoo and go to **Plugins > Native Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
 
 To go back to the original settings, choose **Reset to Defaults** at the bottom of the Radio Wheel page in Menyoo. It resets everything, the wheel key included, and can't be undone, so copy `RadioWheel.ini` first if you want to keep your look. Then use Menyoo's Reload Plugins, so its page shows the new values. Without Menyoo, close the game and delete `RadioWheel.ini`: a new one is written the next time you play.
 
