@@ -6,7 +6,7 @@ enum Page { kLogos, kRing, kText, kWheel, kPages };
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kNumbers
 };
 struct Number {
     const char* key;
@@ -30,12 +30,13 @@ const Number kNumber[kNumbers] = {
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
     {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
     {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 100, 10, 100, 10},
+    {"SkipLength", kWheel, "Podcast Skip", "How far one skip goes back or forward, in seconds", 15, 5, 60, 5},
 };
 
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
-    kTextOutline, kPadCombo, kFilter, kOnFoot, kSwitches
+    kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kSwitches
 };
 struct Switch {
     const char* key;
@@ -58,4 +59,6 @@ const Switch kSwitch[kSwitches] = {
     {"PadCombo", kWheel, "yes", "no", true, "Controller: LB + D-pad Left", "Hold LB, then D-pad Left, to open the wheel"},
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
+    {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},
+    {"ShowControls", kWheel, "yes", "no", true, "Show Podcast Controls", "The buttons listed on the podcast page"},
 };

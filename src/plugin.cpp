@@ -4,6 +4,9 @@
 // the top; move the mouse (or the right stick) toward one and let go of the key to tune to it. While the wheel
 // is open the mouse is kept from the game, so the camera stays still.
 //
+// Scroll down (or click the right stick) for the On Demand page: the podcasts, see ondemand.h. Space or Y picks the
+// next episode, Shift or X plays and pauses, the right and left mouse buttons or B and A skip back and ahead.
+//
 // How it switches. Build 1.0.2.1 has no native for it: the game's own radio list goes straight to the engine.
 // The emitter the player hears (rva 0x4FD4560 on the audio global found from rva 0x4C083B0: the player's own, which
 // is the headphones, when its radio is on, else the vehicle's) keeps a list of station requests (+0x298, count +0x294). Its update
@@ -18,6 +21,7 @@
 
 #include "camera.h"
 #include "gametext.h"
+#include "ondemand.h"
 #include "ring.h"
 #include "settings.h"
 #include "natives.h"
@@ -55,6 +59,12 @@ int g_traceMode = 0;
 std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
 std::atomic<long> g_dx{0}, g_dy{0};
+std::atomic<bool> g_scroll{false};   // the mouse wheel is ours: it changes between Radio and On Demand
+std::atomic<bool> g_podKeys{false};  // the On Demand page is up: Space, Shift and the two mouse buttons are ours
+std::atomic<int> g_scrolled{0}, g_spaces{0}, g_shifts{0};
+std::atomic<bool> g_spaceDown{false}, g_shiftDown{false};  // held, and pressed for the wheel
+std::atomic<bool> g_button[2];  // left, right: held, and its press was kept from the game
+std::atomic<int> g_clicks[2];
 std::atomic<DWORD> g_hookThreadId{0};
 HANDLE g_hookThread;
 HHOOK g_hook;
@@ -284,9 +294,16 @@ bool onHeadphones() {
 bool wheelUsable() { return inRadioVehicle() || onHeadphones(); }
 
 // The station the player hears, or kOff.
+int podStation();
+
 int heardStation() {
     Radio r;
-    if (g_sitesOk && findRadio(0, r) && !radioOn(r)) return kOff;
+    if (g_sitesOk && findRadio(0, r)) {
+        if (!radioOn(r)) return kOff;
+        const int pod = podStation();  // past the stations the native knows
+        Radio p;
+        if (pod >= 0 && findRadio(pod, p) && *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0) == p.station) return pod;
+    }
     return stationIndex();
 }
 
@@ -300,57 +317,76 @@ bool waitFor(DWORD ms, bool (*done)(int), int arg) {
 
 bool isHeard(int target) { return heardStation() == target; }
 
-void tuneTo(int target) {
+// Both request entries as they were, to put back what the game doesn't take.
+struct Asked {
+    unsigned char **station, *oldStation, *newStation;
+    uint32_t *stSeq, *onSeq, oldStSeq, oldOnSeq;
+    int32_t *onValue, oldOn;
+    int from;
+    bool touchOn, touchSt;
+};
+
+// Asks the game for a station, or for the radio off, and returns at once. False: it couldn't be asked.
+bool ask(int target, Asked& a) {
+    a = {};
     if (g_method == 1) {
         showNotification("Radio Wheel: switching didn't work on this game (see RadioWheel.log)");
-        return;
+        return false;
     }
     if (!g_sitesOk) {
         showNotification("Radio Wheel: this game build's radio code isn't the one it knows");
-        return;
+        return false;
     }
     Radio r;
     if (!findRadio(target, r)) {
         logf("tune to %d: the radio or that station wasn't found", target);
-        return;
+        return false;
     }
     Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
     Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
     if (!st.rec || !on.rec) {
         logf("tune to %d: a request list is empty (station %p, on/off %p)", target, static_cast<void*>(st.rec),
              static_cast<void*>(on.rec));
-        return;
+        return false;
     }
-    auto stStation = reinterpret_cast<unsigned char**>(st.rec);
-    auto stSeq = reinterpret_cast<uint32_t*>(st.rec + 8);
-    auto onValue = reinterpret_cast<int32_t*>(on.rec);
-    auto onSeq = reinterpret_cast<uint32_t*>(on.rec + 4);
-    unsigned char* oldStation = *stStation;
-    uint32_t oldStSeq = *stSeq, oldOnSeq = *onSeq;
-    int32_t oldOn = *onValue;
-    int from = heardStation();
-    bool learning = g_method == 0;
-    if (learning)
-        logf("first switch: %d -> %d, emitter %p, station entry %p seq %u, on/off entry %d seq %u, target %p", from,
-             target, static_cast<void*>(r.emitter), static_cast<void*>(oldStation), oldStSeq, oldOn, oldOnSeq,
+    a.station = reinterpret_cast<unsigned char**>(st.rec);
+    a.stSeq = reinterpret_cast<uint32_t*>(st.rec + 8);
+    a.onValue = reinterpret_cast<int32_t*>(on.rec);
+    a.onSeq = reinterpret_cast<uint32_t*>(on.rec + 4);
+    a.oldStation = *a.station;
+    a.newStation = r.station;
+    a.oldStSeq = *a.stSeq;
+    a.oldOnSeq = *a.onSeq;
+    a.oldOn = *a.onValue;
+    a.from = heardStation();
+    if (g_method == 0)
+        logf("first switch: %d -> %d, emitter %p, station entry %p seq %u, on/off entry %d seq %u, target %p", a.from,
+             target, static_cast<void*>(r.emitter), static_cast<void*>(a.oldStation), a.oldStSeq, a.oldOn, a.oldOnSeq,
              static_cast<void*>(r.station));
-    bool touchOn = false, touchSt = false;
     if (target == kOff) {
-        *onSeq = oldOnSeq + 1;
-        *onValue = 2;
-        touchOn = true;
-        if (r.emitter == r.personal) g_footOff = {r.emitter, oldOnSeq + 1};
+        *a.onSeq = a.oldOnSeq + 1;
+        *a.onValue = 2;
+        a.touchOn = true;
+        if (r.emitter == r.personal) g_footOff = {r.emitter, a.oldOnSeq + 1};
     } else {
-        if (from == kOff || oldOn != 1) {
-            *onSeq = oldOnSeq + 1;
-            *onValue = 1;
-            touchOn = true;
+        if (a.from == kOff || a.oldOn != 1) {
+            *a.onSeq = a.oldOnSeq + 1;
+            *a.onValue = 1;
+            a.touchOn = true;
         }
-        *stSeq = oldStSeq + 1;
-        *stStation = r.station;
-        touchSt = true;
+        *a.stSeq = a.oldStSeq + 1;
+        *a.station = r.station;
+        a.touchSt = true;
     }
-    if (waitFor(learning || touchOn ? 3000 : 1500, isHeard, target)) {
+    return true;
+}
+
+void tuneTo(int target) {
+    Asked a;
+    if (!ask(target, a)) return;
+    const bool learning = g_method == 0;
+    const int from = a.from;
+    if (waitFor(learning || a.touchOn ? 3000 : 1500, isHeard, target)) {
         if (learning) {
             g_method = 2;
             iniSet("RadioWheel", "Method", "list");
@@ -361,13 +397,13 @@ void tuneTo(int target) {
     }
     int now = heardStation();
     if (now == from) {  // nothing took it: put the entries back
-        if (touchSt && *stStation == r.station) {
-            *stStation = oldStation;
-            *stSeq = oldStSeq;
+        if (a.touchSt && *a.station == a.newStation) {
+            *a.station = a.oldStation;
+            *a.stSeq = a.oldStSeq;
         }
-        if (touchOn) {
-            *onValue = oldOn;
-            *onSeq = oldOnSeq;
+        if (a.touchOn) {
+            *a.onValue = a.oldOn;
+            *a.onSeq = a.oldOnSeq;
         }
     }
     logf("tune to %d: the radio reads %d (was %d)%s", target, now, from, now == from ? ", entries restored" : "");
@@ -1819,7 +1855,20 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
             }
             return 1;  // the cursor stays put; holdCamera keeps the move from the camera
         }
+        if (wp == WM_MOUSEWHEEL && g_scroll.load()) {
+            const short turn = static_cast<short>(HIWORD(reinterpret_cast<MSLLHOOKSTRUCT*>(lp)->mouseData));
+            if (turn) g_scrolled = turn < 0 ? 1 : -1;
+            return 1;
+        }
+        if ((wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN) && g_podKeys.load()) {
+            const int b = wp == WM_RBUTTONDOWN;
+            g_button[b] = true;
+            ++g_clicks[b];
+            return 1;
+        }
     }
+    // the release of a press the game never saw, also after the wheel has closed
+    if (code == HC_ACTION && (wp == WM_LBUTTONUP || wp == WM_RBUTTONUP) && g_button[wp == WM_RBUTTONUP].exchange(false)) return 1;
     return CallNextHookEx(g_hook, code, wp, lp);
 }
 
@@ -1867,6 +1916,19 @@ void onUnload() {
 
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUpNow) {
     if (static_cast<int>(key) == g_key) g_keyDown = !isUpNow;
+    // a key already held when the page comes up (the handbrake) isn't a press
+    auto extra = [&](std::atomic<bool>& ours, bool& down, std::atomic<int>& presses) {
+        if (isUpNow) {
+            ours = false;
+        } else if (!down && g_podKeys.load()) {
+            ours = true;
+            ++presses;
+        }
+        down = !isUpNow;
+    };
+    static bool space = false, shift = false;
+    if (key == VK_SPACE) extra(g_spaceDown, space, g_spaces);
+    if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) extra(g_shiftDown, shift, g_shifts);
 }
 
 // ---- the wheel ---------------------------------------------------------------------------------------------
@@ -1875,9 +1937,10 @@ struct Slot {
     int station;  // index, or kOff
     std::string label;
     int logo = -1;  // texture, or -1: none, its number is shown
+    int show = -1;  // On Demand: index into kShowNumber
 };
 
-float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds
+float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLength in seconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
@@ -2029,6 +2092,190 @@ const Song& songOn(int station) {
     return song;
 }
 
+// ---- On Demand -----------------------------------------------------------------------------------------------------
+// See ondemand.h. The natives used have no names in the list; their code, build 1.0.2.1:
+//   B48309D0B2155BB0(station, list, now, front)  rva 0x2460D90: queue a track list; now: drop what plays
+//   B5F36A8274590B89(station, seconds)           rva 0x2460B30: go to a position in the current track. It adds the
+//                                                distance to the station's +0x3A8, which its next update takes
+//   9F04FC8DDB7DC4CA, BD161DCEA2827A85(station)  position and length of the current track, in seconds
+//   82C12348BE8EF532(station)                    the current track's name hash
+//   F1FD815062F68265(station, list)              for this station: the episode isn't released yet
+// Switching the radio off pauses the episode: this station's clock only runs while it is heard.
+
+// The station's index in the audio global's list, or -1.
+int podStation() {
+    static int at = -1;
+    unsigned char* g = g_sitesOk ? audioGlobal() : nullptr;
+    if (!g) return -1;
+    const uint32_t count = (std::min)(*reinterpret_cast<uint32_t*>(g + 0x840), 0x100u);
+    auto is = [&](uint32_t i) {
+        auto st = *reinterpret_cast<unsigned char**>(g + 0x40 + 8 * static_cast<size_t>(i));
+        if (!st || !readable(st, 0x400)) return false;
+        auto def = *reinterpret_cast<unsigned char**>(st + 0x360);
+        return def && readable(def, 12) && *reinterpret_cast<uint32_t*>(def + 8) == kPodStation;
+    };
+    if (at >= 0 && static_cast<uint32_t>(at) < count && is(at)) return at;
+    static ULONGLONG next = 0;  // all of them are only gone through now and then
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return at = -1;
+    next = now + 2000;
+    at = -1;
+    for (uint32_t i = 0; i < count && at < 0; ++i)
+        if (is(i)) at = static_cast<int>(i);
+    return at;
+}
+
+bool podsOk() {
+    static int ok = -1;
+    if (ok < 0 && g_base) {
+        static const Site sites[] = {
+            {0x4C10370, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x89, 0xD5, 0x89, 0xCA, 0x48, 0x8B, 0x0D, 0x73, 0xCA, 0xF4, 0x05, 0x44, 0x89, 0xCB}},
+            {0x2460D90, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xBC, 0x24, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xF8, 0x29, 0xB4}},
+            {0x4C02A60, {0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x89, 0xCA, 0x48, 0x8B, 0x0D, 0x85, 0xA3, 0xF5, 0x05, 0xC5, 0xF8, 0x28, 0xF1, 0xE8}},
+            {0x2460B30, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0xC5, 0xF9, 0x28, 0xF1, 0x48, 0x89, 0xCE, 0xE8, 0xE8, 0x3A, 0xC1, 0xFD}},
+            {0x243D2D0, {0x8A, 0x81, 0x50, 0x06, 0x00, 0x00, 0x84, 0xC0, 0x75, 0x10, 0xC5, 0xF3, 0x58, 0x81, 0xA8, 0x03, 0x00, 0x00, 0xC5, 0xFB, 0x11, 0x81, 0xA8, 0x03, 0x00, 0x00}},
+            {0x4C06480, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0x89, 0xCA, 0x48, 0x8B, 0x0D, 0x68, 0x69, 0xF5, 0x05}},
+            {0x51C3BB0, {0x48, 0x85, 0xC9, 0x74, 0x0B, 0x81, 0x79, 0x08, 0x26, 0x8C, 0x54, 0x48, 0x0F, 0x94, 0xC0, 0xC3}},
+            {0x4C08F20, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x0D, 0xC8, 0x3E, 0xF5, 0x05}},
+            {0x4C08F70, {0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x89, 0xCA, 0x48, 0x8B, 0x0D, 0x75}},
+            {0x4C08E80, {0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x89, 0xCA, 0x48, 0x8B, 0x0D, 0x65}},
+        };
+        ok = 1;
+        for (auto& s : sites)
+            if (!readable(g_base + s.rva, s.code.size()) || memcmp(g_base + s.rva, s.code.data(), s.code.size()) != 0) ok = 0;
+        if (!ok) logf("the podcast code isn't the expected one; no On Demand page");
+    }
+    return ok == 1 && podStation() >= 0;
+}
+
+struct PodMem {
+    float at = 0, len = 0;  // where it was left, how long it is (0: not known until it has been loaded)
+} g_podMem[kEpisodes];
+int g_podPick[kShows] = {-1, -1, -1, -1, -1};  // the episode chosen of each show
+struct {
+    int ep = -1;  // -1: none
+    float to = 0;
+    ULONGLONG sent = 0;  // 0: waits for that episode to play
+    ULONGLONG asked = 0;
+} g_podSeek;
+int g_podAsked = -1;  // the episode last started here, taken as current until the game has loaded it
+ULONGLONG g_podAskedAt = 0;
+
+struct PodNow {
+    int ep = -1;  // the one loaded, playing or paused
+    bool playing = false;
+    float at = 0, len = 0;
+};
+
+PodNow podNow() {
+    PodNow p;
+    if (!podsOk()) return p;
+    const uint32_t sound = static_cast<uint32_t>(vh::invoke<int>(0x82C12348BE8EF532ull, static_cast<int>(kPodStation)));
+    for (int i = 0; sound && i < kEpisodes; ++i)
+        if (kEpisode[i].sound == sound) p.ep = i;
+    p.playing = heardStation() == podStation();
+    if (p.ep >= 0) {
+        p.at = vh::invoke<float>(0x9F04FC8DDB7DC4CAull, static_cast<int>(kPodStation));
+        p.len = vh::invoke<float>(0xBD161DCEA2827A85ull, static_cast<int>(kPodStation));
+        if (!(p.at >= 0 && p.at < 1e6f)) p.at = 0;
+        if (!(p.len >= 0 && p.len < 1e6f)) p.len = 0;
+    }
+    if (g_podAsked >= 0 && (p.ep == g_podAsked || GetTickCount64() - g_podAskedAt > 4000)) g_podAsked = -1;
+    if (g_podAsked >= 0) p = {g_podAsked, true, g_podMem[g_podAsked].at, g_podMem[g_podAsked].len};
+    return p;
+}
+
+// Keeps each episode's place, and takes a skip to the game. Each frame; looks ten times a second.
+void podTick() {
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 100;
+    const PodNow p = podNow();
+    if (p.ep < 0 || g_podAsked >= 0) return;
+    static int told = -1;
+    if (told != p.ep && p.len > 0) {
+        told = p.ep;
+        logf("podcast: episode %d, %.0f of %.0f s, %s", kEpisode[p.ep].number, p.at, p.len, p.playing ? "playing" : "paused");
+    }
+    PodMem& m = g_podMem[p.ep];
+    if (p.len > 0) m.len = p.len;
+    if (g_podSeek.ep == p.ep) {
+        Radio r;
+        if (g_podSeek.sent) {
+            const bool there = std::fabs(p.at - g_podSeek.to) < 3;
+            if (there || now - g_podSeek.sent > 2000) {
+                if (!there) logf("podcast: went to %.0f s, the game says %.0f s", g_podSeek.to, p.at);
+                g_podSeek.ep = -1;
+            }
+        } else if (p.playing && p.len > 0 && findRadio(podStation(), r) &&
+                   *reinterpret_cast<double*>(r.station + 0x3A8) == 0) {  // the last skip has been taken
+            const float to = (std::min)(g_podSeek.to, (std::max)(p.len - 2, 0.0f));
+            if (vh::invoke<BOOL>(0xB5F36A8274590B89ull, static_cast<int>(kPodStation), to)) {
+                g_podSeek.to = to;
+                g_podSeek.sent = now;
+            }
+        }
+        return;
+    }
+    if (g_podSeek.ep >= 0 && p.playing && now - g_podSeek.asked > 8000) g_podSeek.ep = -1;  // another one plays instead
+    m.at = p.len > 0 && p.at > p.len - 5 ? 0 : p.at;  // heard to the end: from the start next time
+}
+
+float podAt(int ep, const PodNow& p) {
+    if (g_podSeek.ep == ep) return g_podSeek.to;
+    return p.ep == ep ? p.at : g_podMem[ep].at;
+}
+
+void podSkip(int ep, float seconds) {
+    const PodNow p = podNow();
+    const float len = p.ep == ep ? p.len : g_podMem[ep].len;
+    if (len <= 0) return;  // never loaded: nothing to skip in yet
+    const float to = (std::min)((std::max)(podAt(ep, p) + seconds, 0.0f), (std::max)(len - 2, 0.0f));
+    if (p.ep == ep) {
+        g_podSeek.ep = ep;
+        g_podSeek.to = to;
+        g_podSeek.sent = 0;
+        g_podSeek.asked = GetTickCount64();
+    } else {
+        g_podMem[ep].at = to;
+    }
+}
+
+// Makes the episode the one the station plays next. The radio still has to be tuned there.
+void podLoad(int ep) {
+    if (podNow().ep == ep) return;  // goes on where it is
+    const int station = static_cast<int>(kPodStation);
+    vh::invoke<void>(0xB48309D0B2155BB0ull, station, static_cast<int>(kEpisode[ep].list), TRUE, TRUE);
+    logf("podcast: start episode %d at %.0f s", kEpisode[ep].number, g_podMem[ep].at);
+    g_podAsked = ep;
+    g_podAskedAt = GetTickCount64();
+    g_podSeek.ep = -1;
+    if (g_podMem[ep].at > 5) {
+        g_podSeek.ep = ep;
+        g_podSeek.to = g_podMem[ep].at;
+        g_podSeek.sent = 0;
+        g_podSeek.asked = g_podAskedAt;
+    }
+}
+
+bool podReleased(int ep) {
+    return !vh::invoke<BOOL>(0xF1FD815062F68265ull, static_cast<int>(kPodStation), static_cast<int>(kEpisode[ep].list));
+}
+
+std::vector<int> podEpisodes(int show) {  // the released ones
+    std::vector<int> v;
+    for (int i = 0; i < kEpisodes; ++i)
+        if (kEpisode[i].number / 1000 == kShowNumber[show] && podReleased(i)) v.push_back(i);
+    return v;
+}
+
+std::string podTextOf(int ep, char kind) {  // 'S': the episode's title, 'A': the show's name
+    char buf[256];
+    if (textSiteOk() && gameTextRaw(textHash(std::to_string(kEpisode[ep].number) + kind), buf, sizeof buf, true)) return buf;
+    return kind == 'S' ? "Episode " + std::to_string(kEpisode[ep].number % 1000) : "Podcast";
+}
+
 std::string offLabel() {
     std::string t = gameText(kTurnOffText);
     return t.empty() ? "Radio off" : t;
@@ -2087,7 +2334,7 @@ void loadLook() {
         double d = strtod(t.c_str(), &end);
         if (end == t.c_str() || !(d >= -1e6 && d <= 1e6)) d = v.def;
         d = (std::min)((std::max)(d, static_cast<double>(v.min)), static_cast<double>(v.max));
-        g_num[i] = static_cast<float>(i == kFadeTime ? d : d / 100);
+        g_num[i] = static_cast<float>(i == kFadeTime || i == kSkip ? d : d / 100);
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
@@ -2099,11 +2346,12 @@ void loadLook() {
 }
 
 // RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (tools/cut_logos.py, grey_logos.py)
-int stationLogo(int i) {
+int logoFile(unsigned name) {
     char file[32];
-    snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    snprintf(file, sizeof file, "%08x.png", name);
     return createTexture((g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file).c_str());
 }
+int stationLogo(int i) { return logoFile(static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i))); }
 
 // One line of text, its capitals centred on (x, y): in the game's font, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
@@ -2145,7 +2393,79 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
 
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
 // shown: 0..1 while it fades in.
-void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
+// "01:05" drawn one character at a time, as a whole line would be a new image every second.
+void clockText(float seconds, float x, float y, float size, float opacity) {
+    char t[16];
+    const int s = static_cast<int>((std::max)(seconds, 0.0f));
+    if (s >= 3600) snprintf(t, sizeof t, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    else snprintf(t, sizeof t, "%02d:%02d", s / 60, s % 60);
+    auto wide = [&](char c) { return size * (c == ':' ? 0.25f : 0.47f); };
+    float all = 0;
+    for (const char* c = t; *c; ++c) all += wide(*c);
+    const float aspect = windowAspect();
+    float at = x * aspect - all / 2;
+    for (const char* c = t; *c; ++c) {
+        wheelText(std::string(1, *c), (at + wide(*c) / 2) / aspect, y, size, size, opacity);
+        at += wide(*c);
+    }
+}
+
+// The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
+void podText(const Slot& s, float cx, float cy, float room, float shown, bool pad) {
+    const int ep = g_podPick[s.show];
+    if (ep < 0) return;
+    static std::string title;
+    static int titleOf = -1;
+    if (titleOf != ep) {
+        title = podTextOf(ep, 'S');
+        titleOf = ep;
+    }
+    const PodNow p = podNow();
+    const float at = podAt(ep, p), len = p.ep == ep ? p.len : g_podMem[ep].len;
+    const bool playing = p.ep == ep && p.playing;
+    const std::vector<int> all = podEpisodes(s.show);
+    const float size = 0.032f * g_num[kTextSize], step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing];
+    const float fine = size * 0.66f, opacity = shown * g_num[kTextOpacity], aspect = windowAspect();
+
+    std::vector<std::string> lines, hints;
+    if (g_on[kShowStation]) lines.push_back(g_on[kStationCaps] ? upper(s.label.c_str()) : s.label);
+    if (g_on[kShowTitle]) lines.push_back(g_on[kTitleCaps] ? upper(title.c_str()) : title);
+    if (g_on[kHints]) {
+        if (all.size() > 1) {
+            size_t n = 0;
+            while (n < all.size() && all[n] != ep) ++n;
+            hints.push_back(std::string(pad ? "Y" : "SPACE") + ": Next Episode (" + std::to_string(n + 1) + " of " +
+                            std::to_string(all.size()) + ")");
+        }
+        hints.push_back(std::string(pad ? "X" : "SHIFT") + (playing ? ": Pause" : ": Play") +
+                        (len > 0 ? pad ? "     B / A: Skip" : "     RMB / LMB: Skip" : ""));
+    }
+    const float bar = len > 0 ? step * 1.15f : 0, hint = fine * 1.25f;
+    float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
+    for (auto& t : lines) {
+        wheelText(t, cx, y, size, room, opacity);
+        y += step;
+    }
+    if (len > 0) {
+        const float w = room * 0.52f, h = 0.011f * g_num[kTextSize], line = 0.002f, x = cx - w / 2 / aspect;
+        auto tone = [&](uint32_t rgb, float a) { return rgb << 8 | static_cast<uint32_t>(255 * a * opacity); };
+        const float done = (std::min)((std::max)(at / len, 0.0f), 1.0f);
+        drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
+        drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
+        if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(g_ringRgb, playing ? 1.0f : 0.6f));
+        const float side = (w / 2 + size * 1.35f) / aspect;
+        clockText(at, cx - side, y, size * 0.85f, opacity);
+        clockText(len, cx + side, y, size * 0.85f, opacity);
+        y += bar;
+    }
+    y += (hint - step) / 2;
+    for (auto& t : hints) {
+        wheelText(t, cx, y, fine, room, opacity * 0.85f);
+        y += hint;
+    }
+}
+
+void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool pods, bool pad) {
     const float aspect = windowAspect();
     const float cx = g_num[kWheelX], cy = g_num[kWheelY], scale = g_num[kWheelSize];
     const bool round = g_on[kRound];
@@ -2154,7 +2474,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
     // more stations can be picked up in the game: past 24 the badges shrink to stay clear of each other
     const int n = static_cast<int>(slots.size());
     const float gap = 2 * R / scale * std::sin(kPi / n);
-    const float fit = scale * (std::min)(1.0f, round ? gap / 0.080f : gap * 0.7071f / 0.0635f);
+    const float fit = scale * (std::min)(pods ? 1.6f : 1.0f, round ? gap / 0.080f : gap * 0.7071f / 0.0635f);
     const float badgeH = fit * g_num[kUnselectedSize] * (round ? 0.078f : 0.064f);
     const float selH = fit * g_num[kSelectedSize] * (round ? 0.090f : 0.080f);
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
@@ -2175,7 +2495,9 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
             image(tex, h);
         } else {
             if (g_texBadge >= 0) image(g_texBadge, h);
-            wheelText(slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1), x, y, h * 0.36f, h, opacity);
+            const bool show = slots[i].show >= 0;
+            wheelText(slots[i].station == kOff ? "OFF" : show ? slots[i].label : std::to_string(slots[i].station + 1), x, y,
+                      h * (show ? 0.2f : 0.36f), h, opacity);
         }
         int ring = slots[i].station == kOff ? g_texOffRing : g_texRing;
         if (isSel && ring >= 0) {  // its hole stays the same size, so a thicker one grows outwards
@@ -2189,6 +2511,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
 
     // the picked station's name, song and artist in the middle, one size, shrunk to fit inside the ring
     const Slot& s = slots[sel];
+    if (s.show >= 0) return podText(s, cx, cy, 2 * (R - selH / 2) - 0.03f, shown, pad);
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
     std::vector<std::string> lines;
@@ -2283,8 +2606,9 @@ class PadCombo {
 public:
     bool held = false;       // the combo is down: the wheel should be open
     VhPad pad{};
+    WORD pressed = 0;  // of the wheel's own buttons below, since the last frame
 
-    void tick(bool open) {
+    void tick(bool open, bool pods) {
         static const auto block = reinterpret_cast<void (*)(WORD, BOOL)>(
             GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "blockGamePad"));
         static bool told = false;
@@ -2297,7 +2621,11 @@ public:
         else if (!left) armed_ = true;  // LB first: D-pad Left first is the game's own menu
         const bool usable = block && g_on[kPadCombo];
         held = usable && armed_ && left;
+        const WORD mine = !open ? 0 : pods ? kSection | kPlay | kNext | kBack | kAhead : held ? kSection : 0;
+        pressed = block ? pad.buttons & ~last_ & mine : 0;
+        last_ = pad.buttons;
         if (!block) return;
+        kept_ = mine | (kept_ & pad.buttons);  // until let go, also after the wheel has closed
         if (open) {
             blocking_ = lb || left;
             closedAt_ = now;
@@ -2307,13 +2635,17 @@ public:
         if (!open && (std::abs(static_cast<int>(pad.thumbRX)) + std::abs(static_cast<int>(pad.thumbRY)) < 9000 ||
                       now - closedAt_ > 1000))
             closedAt_ = 0;
-        WORD buttons = blocking_ ? kLB | kLeft : 0;
+        WORD buttons = kept_ | (blocking_ ? kLB | kLeft : 0);
         // ahead of the press, so that the game never sees its first frame
         if (usable && armed_ && wheelUsable()) buttons |= kLeft;
         if (buttons || closedAt_) block(buttons, closedAt_ != 0);
     }
 
+    // XINPUT_GAMEPAD_RIGHT_THUMB, _X, _Y, _B, _A
+    static constexpr WORD kSection = 0x0080, kPlay = 0x4000, kNext = 0x8000, kBack = 0x2000, kAhead = 0x1000;
+
 private:
+    WORD last_ = 0, kept_ = 0;
     static constexpr WORD kLB = 0x0100, kLeft = 0x0004;  // XINPUT_GAMEPAD_LEFT_SHOULDER, _DPAD_LEFT
     bool armed_ = false;
     bool blocking_ = false;
@@ -2348,6 +2680,53 @@ void scriptMain() {
     int sel = 0, current = kOff;
     float px = 0, py = 0;
     PadCombo combo;
+    bool pods = false;             // the On Demand page is up
+    int lastStation = 0;           // picked when the Radio page comes up from On Demand
+    int touched = -1;              // the episode whose play or pause button was pressed since the wheel opened
+    ULONGLONG skipAt[2] = {0, 0};  // when a held skip button skips again
+
+    // Fills the ring and picks what is playing. False: nothing to show on that page.
+    auto page = [&](bool podPage) {
+        std::vector<Slot> next{{kOff, offLabel()}};
+        size_t pick = 0;
+        if (podPage) {
+            if (!g_on[kOnDemand] || !podsOk()) return false;
+            const PodNow p = podNow();
+            for (int i = 0; i < kShows; ++i) {
+                const std::vector<int> all = podEpisodes(i);
+                if (all.empty()) continue;
+                int& ep = g_podPick[i];
+                if (std::find(all.begin(), all.end(), ep) == all.end()) ep = all.front();
+                if (std::find(all.begin(), all.end(), p.ep) != all.end()) {
+                    ep = p.ep;
+                    pick = next.size();
+                }
+                next.push_back({-1, podTextOf(all.front(), 'A'), logoFile(kShowNumber[i]), i});
+            }
+            if (next.size() < 2) return false;
+            static bool told = false;
+            if (!told) {
+                told = true;
+                for (int i = 0; i < kEpisodes; ++i)
+                    logf("podcast %d: %s, \"%s\" / \"%s\"", kEpisode[i].number, podReleased(i) ? "released" : "not yet",
+                         podTextOf(i, 'S').c_str(), podTextOf(i, 'A').c_str());
+            }
+        } else {
+            const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+            if (count <= 0 || count >= 64) return false;
+            for (int i = 0; i < count; ++i) next.push_back({i, stationLabel(i), stationLogo(i)});
+            // from On Demand: the station before it, as "off" would switch the radio off on letting go
+            const int want = current == kOff || (current >= 0 && current < count) ? current : lastStation;
+            for (size_t i = 0; i < next.size(); ++i)
+                if (next[i].station == want) pick = i;
+        }
+        slots = std::move(next);
+        sel = static_cast<int>(pick);
+        pods = podPage;
+        g_podKeys = podPage;
+        px = py = 0;
+        return true;
+    };
 
     for (;;) {
         if (settingsChanged()) {
@@ -2356,22 +2735,21 @@ void scriptMain() {
             loadLook();
             if (g_key != key) g_keyDown = false;  // the old key's release won't be seen
             for (Slot& slot : slots)
-                if (slot.station != kOff) slot.logo = stationLogo(slot.station);
+                if (slot.show >= 0) slot.logo = logoFile(kShowNumber[slot.show]);
+                else if (slot.station != kOff) slot.logo = stationLogo(slot.station);
         }
-        combo.tick(open);
+        combo.tick(open, pods);
+        if (g_on[kOnDemand]) podTick();
         bool want = g_keyDown.load() || combo.held;
         if (!open && want) {
             if (wheelUsable()) {
-                int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-                if (count > 0 && count < 64) {
-                    slots.clear();
-                    slots.push_back({kOff, offLabel()});
-                    for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i), stationLogo(i)});
-                    current = heardStation();
-                    sel = 0;
-                    for (size_t i = 0; i < slots.size(); ++i)
-                        if (slots[i].station == current) sel = static_cast<int>(i);
-                    px = py = 0;
+                current = heardStation();
+                if (current != kOff && current != podStation()) lastStation = current;
+                touched = -1;
+                if ((current == podStation() && page(true)) || page(false)) {
+                    g_scrolled = g_spaces = g_shifts = 0;
+                    g_clicks[0] = g_clicks[1] = 0;
+                    g_scroll = g_on[kOnDemand] && podsOk();
                     g_dx = 0;
                     g_dy = 0;
                     g_capture = true;
@@ -2392,6 +2770,10 @@ void scriptMain() {
         }
         if (open) {
             blockGameKey(g_key);
+            const int turn = g_scrolled.exchange(0);
+            if (turn > 0 && !pods) page(true);
+            else if (turn < 0 && pods) page(false);
+            else if (combo.pressed & PadCombo::kSection) page(!pods);
             float dx = static_cast<float>(g_dx.exchange(0)), dy = static_cast<float>(g_dy.exchange(0));
             px += dx * g_mouseScale;
             py += dy * g_mouseScale;
@@ -2412,17 +2794,65 @@ void scriptMain() {
                 int n = static_cast<int>(slots.size());
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
+            if (pods) {
+                for (int vk : {VK_SPACE, VK_SHIFT, VK_LSHIFT, VK_RSHIFT}) blockGameKey(vk);
+                const int show = slots[sel].show;
+                const bool next = g_spaces.exchange(0) > 0 || (combo.pressed & PadCombo::kNext);
+                const bool play = g_shifts.exchange(0) > 0 || (combo.pressed & PadCombo::kPlay);
+                if (next && show >= 0) {
+                    const std::vector<int> all = podEpisodes(show);
+                    const auto it = std::find(all.begin(), all.end(), g_podPick[show]);
+                    if (!all.empty()) g_podPick[show] = it == all.end() || it + 1 == all.end() ? all.front() : it[1];
+                }
+                const int ep = show >= 0 ? g_podPick[show] : -1;
+                if (play && ep >= 0) {
+                    const PodNow p = podNow();
+                    Asked a;
+                    if (p.playing && p.ep == ep) {
+                        g_podAsked = -1;
+                        ask(kOff, a);
+                    } else {
+                        podLoad(ep);
+                        ask(podStation(), a);
+                    }
+                    touched = ep;
+                }
+                for (int b = 0; b < 2; ++b) {  // left button or A: ahead; right button or B: back
+                    const ULONGLONG now = GetTickCount64();
+                    const bool press = g_clicks[b].exchange(0) > 0 || (combo.pressed & (b ? PadCombo::kBack : PadCombo::kAhead));
+                    const bool hold = g_button[b].load() || (combo.held && combo.pad.buttons & (b ? PadCombo::kBack : PadCombo::kAhead));
+                    if (ep < 0 || !(press || (hold && now >= skipAt[b]))) continue;
+                    skipAt[b] = now + (press ? 500 : 250);
+                    podSkip(ep, b ? -g_num[kSkip] : g_num[kSkip]);
+                }
+            }
             slowDown(true);
             const float fade = g_num[kFadeTime];
-            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f);
+            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pods, combo.held);
             if (!want || !wheelUsable()) {
                 g_capture = false;
+                g_scroll = false;
+                g_podKeys = false;
                 holdCamera(false);
                 open = false;
                 slowDown(false);
-                if (!want && slots[sel].station != current) tuneTo(slots[sel].station);
+                const int show = slots[sel].show, ep = show >= 0 ? g_podPick[show] : -1;
+                current = heardStation();  // the play button may have changed it
+                if (!want && ep >= 0) {
+                    const PodNow p = podNow();
+                    if (touched != ep && !(p.playing && p.ep == ep)) {
+                        podLoad(ep);
+                        if (current != podStation()) tuneTo(podStation());
+                    }
+                } else if (!want && slots[sel].station != current) {
+                    tuneTo(slots[sel].station);
+                }
+                pods = false;
             }
         }
+        if (!open && g_spaceDown) blockGameKey(VK_SPACE);  // pressed for the wheel: the game doesn't get the rest of it
+        if (!open && g_shiftDown)
+            for (int vk : {VK_SHIFT, VK_LSHIFT, VK_RSHIFT}) blockGameKey(vk);
         filterScreen(open && g_on[kFilter]);
         traceTick();
         scanTick();
