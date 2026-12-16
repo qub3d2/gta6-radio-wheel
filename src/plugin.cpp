@@ -401,13 +401,15 @@ uint64_t readWatched(int which) {
     }
 }
 
-// Trace=8: an execute breakpoint at rva 0xC3F4A3, in the text object's resolve (rva 0xC3F3E0) right after the
+// Trace=8: an execute breakpoint at rva 0xC3F4E1, in the text object's resolve (rva 0xC3F3E0) where the
 // text is found: rsi = the text object (key64 at +0x20, dictionary at +0x28), rdi = the text or null.
 struct TextRec {
     uint64_t key;
     uint32_t dict;
-    uint64_t caller;
+    uint8_t flags;
+    uint64_t rets[6];
     char text[112];
+    std::atomic<bool> ready;
 };
 constexpr int kMaxTextRecs = 1500;
 TextRec g_textRecs[kMaxTextRecs];
@@ -415,29 +417,30 @@ std::atomic<int> g_textRecCount{0};
 int g_textRecsLogged = 0;
 uint64_t g_execRva = 0;
 
+// At rva 0xC3F4E1 both the looked-up texts and the literal ones (text object +0x2f bit 0) arrive in rdi.
 void recordText(const CONTEXT* c) {
-    uint64_t key = 0;
-    uint32_t dict = 0;
-    if (!safeCopy(&key, reinterpret_cast<const void*>(c->Rsi + 0x20), 8)) return;
-    safeCopy(&dict, reinterpret_cast<const void*>(c->Rsi + 0x28), 4);
+    char text[112] = {};
+    if (!c->Rdi || !safeCopy(text, reinterpret_cast<const void*>(c->Rdi), sizeof text - 1)) return;
+    text[sizeof text - 1] = 0;
+    for (char* q = text; *q; ++q)
+        if (static_cast<unsigned char>(*q) < 0x20) *q = ' ';
+    if (!text[0]) return;
     int n = g_textRecCount.load();
     if (n > kMaxTextRecs) n = kMaxTextRecs;
     for (int i = 0; i < n; ++i)
-        if (g_textRecs[i].key == key && g_textRecs[i].dict == dict) return;
+        if (strcmp(g_textRecs[i].text, text) == 0) return;
     int i = g_textRecCount.fetch_add(1);
     if (i >= kMaxTextRecs) return;
     TextRec& r = g_textRecs[i];
-    r.key = key;
-    r.dict = dict;
-    uint64_t rets[6] = {};
-    scanStack(c->Rsp, rets);
-    r.caller = rets[1];  // rets[0] is 0xC3F3E0's own caller frame most of the time; keep the next for context
-    r.text[0] = 0;
-    if (c->Rdi && safeCopy(r.text, reinterpret_cast<const void*>(c->Rdi), sizeof r.text - 1)) {
-        r.text[sizeof r.text - 1] = 0;
-        for (char* q = r.text; *q; ++q)
-            if (static_cast<unsigned char>(*q) < 0x20) *q = ' ';
-    }
+    r.key = 0;
+    r.dict = 0;
+    r.flags = 0;
+    safeCopy(&r.key, reinterpret_cast<const void*>(c->Rsi + 0x20), 8);
+    safeCopy(&r.dict, reinterpret_cast<const void*>(c->Rsi + 0x28), 4);
+    safeCopy(&r.flags, reinterpret_cast<const void*>(c->Rsi + 0x2F), 1);
+    scanStack(c->Rsp, r.rets);
+    memcpy(r.text, text, sizeof text);
+    r.ready = true;
 }
 
 LONG CALLBACK watchHandler(EXCEPTION_POINTERS* ep) {
@@ -1388,16 +1391,19 @@ void text8Tick() {
     if (g_traceMode != 8 || !g_sitesOk) return;
     int n = g_textRecCount.load();
     if (n > kMaxTextRecs) n = kMaxTextRecs;
-    for (; g_textRecsLogged < n; ++g_textRecsLogged) {
+    for (; g_textRecsLogged < n && g_textRecs[g_textRecsLogged].ready; ++g_textRecsLogged) {
         const TextRec& r = g_textRecs[g_textRecsLogged];
-        logf("text8: key %016llX dict %08X caller rva 0x%llX \"%s\"", static_cast<unsigned long long>(r.key), r.dict,
-             static_cast<unsigned long long>(r.caller), r.text);
+        logf("text8: key %016llX hash %08X flags %02X \"%s\" stack 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
+             static_cast<unsigned long long>(r.key), r.dict, r.flags, r.text,
+             static_cast<unsigned long long>(r.rets[0]), static_cast<unsigned long long>(r.rets[1]),
+             static_cast<unsigned long long>(r.rets[2]), static_cast<unsigned long long>(r.rets[3]),
+             static_cast<unsigned long long>(r.rets[4]), static_cast<unsigned long long>(r.rets[5]));
     }
     if (armed) return;
     armed = true;
-    static const unsigned char site[] = {0x8A, 0x4E, 0x2F, 0x48, 0x85, 0xFF, 0x0F, 0x94, 0xC0};
-    if (memcmp(g_base + 0xC3F4A3, site, sizeof site) != 0) {
-        logf("text8: code at rva 0xC3F4A3 isn't the expected one; not arming");
+    static const unsigned char site[] = {0x48, 0x85, 0xFF, 0x74, 0x18, 0x48, 0x89, 0xF1, 0x48, 0x89, 0xFA};
+    if (memcmp(g_base + 0xC3F4E1, site, sizeof site) != 0) {
+        logf("text8: code at rva 0xC3F4E1 isn't the expected one; not arming");
         return;
     }
     int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
@@ -1405,8 +1411,8 @@ void text8Tick() {
         logf("text8: station %d (wheel %d) name key %08X", i, i + 1,
              static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
     ensureVeh();
-    g_execRva = 0xC3F4A3;
-    uint64_t addr = reinterpret_cast<uint64_t>(g_base + 0xC3F4A3);
+    g_execRva = 0xC3F4E1;
+    uint64_t addr = reinterpret_cast<uint64_t>(g_base + 0xC3F4E1);
     ArmJob job{{addr, 0, 0, 0}, true, 1};  // DR0 enabled, execute (RW 00, LEN 00)
     int threads = runArm(job);
     g_armed = true;
