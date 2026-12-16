@@ -4,14 +4,16 @@
 // the top; move the mouse (or the right stick) toward one and let go of the key to tune to it. While the wheel
 // is open the mouse is kept from the game, so the camera stays still.
 //
-// The game has no named native that changes the station. Two unnamed audio natives sit where SET_RADIO_* falls
-// in the native table's alphabetical order, and each stores one 32-bit value into the game:
-//   _0x9AAB62BB8D2F5ADE  -> a global int   (rva 0xA9FBDCC, from `mov [rip+disp], ecx` at rva 0x246CAA0)
-//   _0xA620727E5E485B16  -> [*(rva 0xAB73228) + 0x311C]           (rva 0x4C02CE0)
-// The first time you pick a station the plugin tries them in that order and keeps the one after which
-// GET_PLAYER_RADIO_STATION_INDEX reports the picked station. A candidate that doesn't switch gets its old value
-// written back (read from memory before the call, after checking the code bytes above match this build).
-// The result goes into RadioWheel.ini (Method=), so the probe runs once.
+// How it switches. Build 1.0.2.1 has no native for it: the game's own radio list goes straight to the engine.
+// Each vehicle's radio emitter holds the current station (+0x1C0) and a requested one (+0x1D0); the emitter's
+// update (rva 0x2432340) sees them differ, checks the station can take it and retunes, the same path the
+// game's list uses. +0x200 asks for the radio on (1) or off (2), copied into +0x3D7 by that same update.
+// The plugin finds the player vehicle's emitter the way the game's DOES_PLAYER_VEH_HAVE_RADIO code does (rva
+// 0x4C083B0: the audio global, its +0xFA0/+0xFA8 handle, the lookup at rva 0x4FD45B0) and takes the station
+// pointer from the audio global's list (+0x40, count +0x840; GET_RADIO_STATION_NAME's index, rva 0x5335960).
+// Every one of those code sites is compared byte for byte with build 1.0.2.1 before anything is read or
+// written. If the station doesn't change within a few seconds the old values are written back.
+// The first switch that works sets Method=emitter in RadioWheel.ini; one that fails sets Method=none.
 //
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
 // RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
@@ -33,24 +35,13 @@ constexpr int kOff = 255;  // GET_PLAYER_RADIO_STATION_INDEX's answer with the r
 
 constexpr uint64_t kGetIndex = 0x3F95236C1750883Bull;
 
-struct Candidate {
-    uint64_t id;
-    const char* name;
-};
-constexpr Candidate kCandidates[] = {
-    {0x9AAB62BB8D2F5ADEull, "_0x9AAB62BB8D2F5ADE"},
-    {0xA620727E5E485B16ull, "_0xA620727E5E485B16"},
-};
-
 HMODULE g_module;
 std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 
 // Settings (RadioWheel.ini)
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
-uint64_t g_method = 0;  // 0: not found yet; 1: none works; else a native id
-bool g_probeFailed = false;
-
+int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: emitter works
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
 std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
@@ -121,22 +112,10 @@ void loadSettings() {
     std::string m = iniGet("RadioWheel", "Method", "auto");
     g_method = 0;
     if (_stricmp(m.c_str(), "none") == 0) g_method = 1;
-    for (auto& c : kCandidates)
-        if (_stricmp(m.c_str(), c.name) == 0) g_method = c.id;
+    if (_stricmp(m.c_str(), "emitter") == 0) g_method = 2;
 }
 
-// ---- raw game memory, only for putting a failed probe back -------------------------------------------------
-
-// Each candidate's store, checked against build 1.0.2.1's code before it is read or written.
-struct Store {
-    uint32_t codeRva;
-    unsigned char code[14];
-    size_t codeLen;
-};
-const Store kStores[] = {
-    {0x246CAA0, {0x89, 0x0D, 0x26, 0xF3, 0x58, 0x08, 0xC3}, 7},
-    {0x4C02CE0, {0x48, 0x8B, 0x05, 0x41, 0x05, 0xF7, 0x05, 0x89, 0x88, 0x1C, 0x31, 0x00, 0x00, 0xC3}, 14},
-};
+// ---- the player vehicle's radio emitter ---------------------------------------------------------------------
 
 bool readable(const void* p, size_t n) {
     MEMORY_BASIC_INFORMATION mbi;
@@ -146,25 +125,76 @@ bool readable(const void* p, size_t n) {
     return static_cast<const char*>(p) + n <= end;
 }
 
-// The int the candidate writes, or nullptr when the code isn't what was checked.
-int* storeTarget(int which) {
-    auto base = static_cast<unsigned char*>(getGameBase());
-    if (!base) return nullptr;
-    const Store& s = kStores[which];
-    unsigned char* code = base + s.codeRva;
-    if (!readable(code, s.codeLen) || memcmp(code, s.code, s.codeLen) != 0) return nullptr;
-    if (which == 0) {
-        int32_t disp;
-        memcpy(&disp, code + 2, 4);
-        auto p = reinterpret_cast<int*>(code + 6 + disp);
-        return readable(p, 4) ? p : nullptr;
+struct Site {
+    uint32_t rva;
+    std::vector<unsigned char> code;
+};
+// Build 1.0.2.1's code at each place the offsets and calls below come from.
+const Site kSites[] = {
+    // player vehicle radio on?: rax = [audio global]; ecx = [rax+0xFA0]; rdx = [rax+0xFA8]; call lookup;
+    // al = [result+0x3D7]
+    {0x4C083B0, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x3D, 0x4A, 0xF5, 0x05, 0x8B, 0x88, 0xA0, 0x0F, 0x00,
+                 0x00, 0x48, 0x8B, 0x90, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0xE3, 0xC1, 0x3C, 0x00, 0x48, 0x85, 0xC0,
+                 0x74, 0x08, 0x8A, 0x80, 0xD7, 0x03, 0x00, 0x00}},
+    // the emitter lookup it calls
+    {0x4FD45B0, {0x4C, 0x8B, 0x05, 0x81, 0x28, 0xB8, 0x05, 0xE9, 0x64, 0x00, 0x00, 0x00}},
+    // station by index: count at +0x840, pointers at +0x40
+    {0x5335960, {0x39, 0x91, 0x40, 0x08, 0x00, 0x00, 0x76, 0x08, 0x89, 0xD0, 0x48, 0x8B, 0x44, 0xC1, 0x40, 0xC3}},
+    // emitter update: current +0x1C0 against requested +0x1D0
+    {0x2432456, {0x48, 0x8B, 0x86, 0xC0, 0x01, 0x00, 0x00, 0x48, 0x8B, 0xBE, 0xD0, 0x01, 0x00, 0x00}},
+    // emitter update: +0x200 == 1 turns the radio on, == 2 off (into +0x3D7)
+    {0x24323AF, {0x8B, 0x86, 0x00, 0x02, 0x00, 0x00, 0x83, 0xF8, 0x01, 0x74, 0x09, 0x83, 0xF8, 0x02, 0x75, 0x0C,
+                 0x31, 0xC0, 0xEB, 0x02, 0xB0, 0x01, 0x88, 0x86, 0xD7, 0x03, 0x00, 0x00}},
+};
+
+unsigned char* g_base;
+bool g_sitesOk;
+
+bool checkSites() {
+    g_base = static_cast<unsigned char*>(getGameBase());
+    if (!g_base) return false;
+    for (auto& s : kSites) {
+        unsigned char* p = g_base + s.rva;
+        if (!readable(p, s.code.size()) || memcmp(p, s.code.data(), s.code.size()) != 0) {
+            logf("code at rva 0x%X isn't build 1.0.2.1's: switching is off", s.rva);
+            return false;
+        }
     }
+    return true;
+}
+
+unsigned char* audioGlobal() {
+    unsigned char* code = g_base + 0x4C083B0;
     int32_t disp;
-    memcpy(&disp, code + 3, 4);
-    auto slot = reinterpret_cast<unsigned char**>(code + 7 + disp);
-    if (!readable(slot, 8) || !*slot) return nullptr;
-    auto p = reinterpret_cast<int*>(*slot + 0x311C);
-    return readable(p, 4) ? p : nullptr;
+    memcpy(&disp, code + 7, 4);
+    auto slot = reinterpret_cast<unsigned char**>(code + 11 + disp);
+    if (!readable(slot, 8) || !*slot || !readable(*slot, 0x1000)) return nullptr;
+    return *slot;
+}
+
+using LookupFn = unsigned char*(__fastcall*)(uint32_t, void*);
+
+struct Radio {
+    unsigned char* emitter;
+    unsigned char* station;  // the target station's object; nullptr for "off"
+};
+
+// Finds the player vehicle's emitter and the station object for `target`.
+bool findRadio(int target, Radio& r) {
+    unsigned char* g = audioGlobal();
+    if (!g) return false;
+    uint32_t handle = *reinterpret_cast<uint32_t*>(g + 0xFA0);
+    void* ref = *reinterpret_cast<void**>(g + 0xFA8);
+    r.emitter = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
+    if (!r.emitter || !readable(r.emitter, 0x400)) return false;
+    r.station = nullptr;
+    if (target != kOff) {
+        uint32_t count = *reinterpret_cast<uint32_t*>(g + 0x840);
+        if (target < 0 || static_cast<uint32_t>(target) >= count || count > 0x100) return false;
+        r.station = *reinterpret_cast<unsigned char**>(g + 0x40 + 8 * static_cast<size_t>(target));
+        if (!r.station || !readable(r.station, 0x400)) return false;
+    }
+    return true;
 }
 
 // ---- natives -----------------------------------------------------------------------------------------------
@@ -177,8 +207,6 @@ bool inRadioVehicle() {
     return AUDIO::DOES_PLAYER_VEH_HAVE_RADIO() != FALSE;
 }
 
-void callSetter(uint64_t id, int value) { vh::invoke<void>(id, value); }
-
 // Waits up to `ms` for the station to read `want`.
 bool waitForStation(int want, DWORD ms) {
     for (DWORD t = 0; t < ms; t += 50) {
@@ -190,50 +218,53 @@ bool waitForStation(int want, DWORD ms) {
 
 void tuneTo(int target) {
     if (g_method == 1) {
-        showNotification("Radio Wheel: no way to change the station was found (see RadioWheel.log)");
+        showNotification("Radio Wheel: switching didn't work on this game (see RadioWheel.log)");
         return;
     }
-    if (g_method) {
-        callSetter(g_method, target);
-        if (!waitForStation(target, 1500)) logf("tune to %d: the station still reads %d", target, stationIndex());
+    if (!g_sitesOk) {
+        showNotification("Radio Wheel: this game build's radio code isn't the one it knows");
         return;
     }
+    Radio r;
+    if (!findRadio(target, r)) {
+        logf("tune to %d: the vehicle's radio or that station wasn't found", target);
+        return;
+    }
+    auto requested = reinterpret_cast<unsigned char**>(r.emitter + 0x1D0);
+    auto onOff = reinterpret_cast<int32_t*>(r.emitter + 0x200);
+    unsigned char* oldRequested = *requested;
+    int32_t oldOnOff = *onOff;
+    int from = stationIndex();
+    if (g_method == 0)
+        logf("first switch: %d -> %d, emitter %p, requested %p, on/off request %d, station object %p", from,
+             target, static_cast<void*>(r.emitter), static_cast<void*>(oldRequested), oldOnOff,
+             static_cast<void*>(r.station));
     if (target == kOff) {
-        showNotification("Radio Wheel: pick a station first, so it can learn how to switch");
+        *onOff = 2;
+    } else {
+        if (from == kOff) *onOff = 1;
+        *requested = r.station;
+    }
+    if (waitForStation(target, g_method == 2 ? 1500 : 3000)) {
+        if (g_method == 0) {
+            g_method = 2;
+            iniSet("RadioWheel", "Method", "emitter");
+            logf("the station is now %d: switching works", target);
+            showNotification("Radio Wheel: ready");
+        }
         return;
     }
-    // First use: find the setter.
-    for (int i = 0; i < 2; ++i) {
-        const Candidate& c = kCandidates[i];
-        if (!nativeExists(c.id)) {
-            logf("probe %s: not bound in this build, skipped", c.name);
-            continue;
-        }
-        int* store = storeTarget(i);
-        int before = store ? *store : 0;
-        int from = stationIndex();
-        logf("probe %s(%d): station %d before, store %s (old value %d)", c.name, target, from,
-             store ? "found" : "not found", before);
-        if (!store) {
-            logf("probe %s: code differs from build 1.0.2.1, not trying it", c.name);
-            continue;
-        }
-        callSetter(c.id, target);
-        if (waitForStation(target, 2500)) {
-            g_method = c.id;
-            iniSet("RadioWheel", "Method", c.name);
-            logf("probe %s: the station is now %d. Using it from now on.", c.name, target);
-            showNotification("Radio Wheel: ready");
-            return;
-        }
-        *store = before;  // not the setter: put the value back
-        logf("probe %s: the station reads %d, not %d. Restored the old value.", c.name, stationIndex(), target);
+    int now = stationIndex();
+    if (now == from) {  // nothing happened: put the fields back
+        *requested = oldRequested;
+        *onOff = oldOnOff;
     }
-    g_method = 1;
-    g_probeFailed = true;
-    iniSet("RadioWheel", "Method", "none");
-    logf("no candidate changed the station. Set Method=auto in RadioWheel.ini to try again.");
-    showNotification("Radio Wheel: couldn't find how to change the station (see RadioWheel.log)");
+    logf("tune to %d: the station reads %d (was %d)%s", target, now, from, now == from ? ", values restored" : "");
+    if (g_method == 0 && target != kOff && now == from) {
+        g_method = 1;
+        iniSet("RadioWheel", "Method", "none");
+        showNotification("Radio Wheel: switching didn't work (see RadioWheel.log)");
+    }
 }
 
 // ---- mouse capture -----------------------------------------------------------------------------------------
@@ -358,8 +389,10 @@ void scriptMain() {
     g_texDisc = createTexture((assets + "disc.png").c_str());
     g_texSlot = createTexture((assets + "slot.png").c_str());
     g_texSel = createTexture((assets + "slot_sel.png").c_str());
-    logf("loaded: key 0x%02X, method %s, images %s", g_key,
-         g_method == 0 ? "auto" : g_method == 1 ? "none" : "known", g_texDisc >= 0 ? "found" : "missing");
+    g_sitesOk = checkSites();
+    logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
+         g_method == 0 ? "auto" : g_method == 1 ? "none" : "emitter", g_sitesOk ? "matches 1.0.2.1" : "unknown",
+         g_texDisc >= 0 ? "found" : "missing");
 
     bool open = false;
     std::vector<Slot> slots;
