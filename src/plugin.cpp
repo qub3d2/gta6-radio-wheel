@@ -16,6 +16,7 @@
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
 // RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
 
+#include "camera.h"
 #include "gametext.h"
 #include "ring.h"
 #include "settings.h"
@@ -1790,7 +1791,7 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
                 g_dx += m->pt.x - cur.x;
                 g_dy += m->pt.y - cur.y;
             }
-            return 1;  // keep the move from the game: the camera stays put while choosing
+            return 1;  // the cursor stays put; holdCamera keeps the move from the camera
         }
     }
     return CallNextHookEx(g_hook, code, wp, lp);
@@ -1830,6 +1831,7 @@ void onUnload() {
     g_stopWork = true;
     for (int i = 0; i < 400 && g_workers.load(); ++i) Sleep(25);
     traceStop();
+    releaseCamera();
     stopHookThread();
 }
 
@@ -2240,6 +2242,11 @@ void scriptMain() {
                     g_dx = 0;
                     g_dy = 0;
                     g_capture = true;
+                    static bool told = false;
+                    if (!holdCamera(true) && !told) {
+                        told = true;
+                        logf("vodka's raw mouse window wasn't found: the mouse may turn the camera while the wheel is open");
+                    }
                     open = true;
                     opened = GetTickCount64();
                 }
@@ -2275,6 +2282,7 @@ void scriptMain() {
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f);
             if (!want || !inRadioVehicle()) {
                 g_capture = false;
+                holdCamera(false);
                 open = false;
                 slowDown(false);
                 if (!want && slots[sel].station != current) tuneTo(slots[sel].station);
