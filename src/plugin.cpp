@@ -257,7 +257,9 @@ DWORD WINAPI hookThread(LPVOID) {
     MSG msg;
     PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);  // make the queue before anyone posts to it
     g_hookThreadId = GetCurrentThreadId();
-    g_hook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, g_module, 0);
+    // The exe as the module: given this DLL, Windows would load a second copy of it by the path that ViceHook
+    // reports for its temp copy (the mods folder), and run it beside the first.
+    g_hook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
