@@ -1,0 +1,205 @@
+From a7dc6fb1d97f0b3c6aa03592fb844ba55fa4d0f5 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 16 Dec 2026 00:29:24 -0500
+Subject: [PATCH] blockGamePad: keep chosen pad buttons and the right stick
+ from the game
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ sdk/inc/main.h     |  3 +++
+ src/core.h         |  1 +
+ src/input.cpp      | 32 +++++++++++++++++++++++++++----
+ tests/selftest.cpp | 48 +++++++++++++++++++++++++++++++++++++++++++++-
+ 4 files changed, 79 insertions(+), 5 deletions(-)
+
+diff --git a/sdk/inc/main.h b/sdk/inc/main.h
+index afcd15f..90b7413 100644
+--- a/sdk/inc/main.h
++++ b/sdk/inc/main.h
+@@ -53,6 +53,9 @@ VH_API void blockGameInput(uint32_t what);
+ // Keeps one key (a virtual-key code) from the game for this frame; call it every frame, per key, as above. Other keys
+ // still reach the game. Since ViceHook 0.7.0 (ViceMenu keeps its own keys from the game with it).
+ VH_API void blockGameKey(int vk);
++// The same for pads: keeps the buttons in BUTTONS (XINPUT_GAMEPAD_* bits) and, with RIGHTSTICK, the right stick from the
++// game for this frame. getPadState still reads them. Local addition, not in ViceHook's releases (GetProcAddress).
++VH_API void blockGamePad(WORD buttons, BOOL rightStick);
+ // The text a press of key VK (a virtual-key code, as a KeyboardHandler gets it) types with the Shift, Ctrl and Alt keys
+ // held now, AltGr included, in the calling thread's keyboard layout: what ViceHook's console inserts. UTF-8 into OUT,
+ // cut to CAP bytes; returns the whole length, 0 for a key that types nothing (F1, the arrows, Enter, Backspace, Ctrl+C,
+diff --git a/src/core.h b/src/core.h
+index ef40ede..845a610 100644
+--- a/src/core.h
++++ b/src/core.h
+@@ -73,6 +73,7 @@ uint8_t padTriggersRaw();  // bit 0 left, bit 1 right trigger pressed
+ void inputEndFrame();
+ PerfStat inputPerfTake();  // the pad polling timed since the last call (perf_log)
+ void inputKeySourceForTest(SHORT(WINAPI* fn)(int));  // tests only: stands in for the original GetAsyncKeyState
++void inputPadSourceForTest(DWORD(WINAPI* fn)(DWORD, struct _XINPUT_STATE*));  // likewise for XInputGetState
+ void saveGiveUpForTest(DWORD ms);  // tests only: how long a refused held save is retried (trace.cpp)
+ 
+ int nativeLastFault();             // the exception code of the last nativeCall, 0 when it returned
+diff --git a/src/input.cpp b/src/input.cpp
+index 358f96c..1cd0b87 100644
+--- a/src/input.cpp
++++ b/src/input.cpp
+@@ -35,6 +35,10 @@ std::atomic<ULONGLONG> g_blockAt;
+ uint32_t g_blockNext;  // asked during the current tick
+ std::atomic<uint64_t> g_keyBlock[4];  // blockGameKey: one bit per virtual key, for this tick
+ uint64_t g_keyBlockNext[4];
++// blockGamePad: XINPUT_GAMEPAD_* bits, and kPadLook for the right stick, for this tick
++constexpr uint32_t kPadLook = 0x10000;
++std::atomic<uint32_t> g_padBlock;
++uint32_t g_padBlockNext;
+ 
+ constexpr WORD kPadNav = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_LEFT |
+                          XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B;
+@@ -49,11 +53,20 @@ bool keyBlocked(int vk) {
+            GetTickCount64() - g_blockAt.load() < 500;
+ }
+ 
++// What of WHAT (XINPUT_GAMEPAD_* bits, kPadLook) is kept from the game now.
++uint32_t padBlocked(uint32_t what) {
++    if (blocked(VH_BLOCK_PAD_NAV) && (what & kPadNav)) return what & (kPadNav | g_padBlock.load(std::memory_order_relaxed));
++    what &= g_padBlock.load(std::memory_order_relaxed);
++    return what && GetTickCount64() - g_blockAt.load() < 500 ? what : 0;
++}
++
+ SHORT WINAPI hkKey(int vk) { return blocked(VH_BLOCK_KEYBOARD) || keyBlocked(vk) ? 0 : g_key(vk); }
+ 
+ DWORD WINAPI hkPad(DWORD slot, XINPUT_STATE* state) {
+     DWORD r = g_pad(slot, state);
+-    if (r == ERROR_SUCCESS && state && blocked(VH_BLOCK_PAD_NAV)) state->Gamepad.wButtons &= ~kPadNav;
++    if (r != ERROR_SUCCESS || !state) return r;
++    state->Gamepad.wButtons &= static_cast<WORD>(~padBlocked(0xFFFF));
++    if (padBlocked(kPadLook)) state->Gamepad.sThumbRX = state->Gamepad.sThumbRY = 0;
+     return r;
+ }
+ 
+@@ -137,7 +150,11 @@ SdlSeen* sdlSlot(void* pad, ULONGLONG now) {
+     return nullptr;  // more than kSdlMax pads: the rest still reach the game, just not plugins
+ }
+ 
+-bool sdlNav(int b) { return b == kSdlSouth || b == kSdlEast || (b >= kSdlUp && b <= kSdlRight); }
++bool sdlBlocked(int sdl) {
++    for (auto& b : kSdlButtons)
++        if (b.sdl == sdl) return padBlocked(b.bit) != 0;
++    return false;
++}
+ 
+ bool __cdecl hkSdlButton(void* pad, int b) {
+     bool down = g_sdlButton(pad, b);
+@@ -149,7 +166,7 @@ bool __cdecl hkSdlButton(void* pad, int b) {
+             s->at.store(now, std::memory_order_relaxed);
+         }
+     }
+-    return down && sdlNav(b) && blocked(VH_BLOCK_PAD_NAV) ? false : down;
++    return down && !sdlBlocked(b);
+ }
+ 
+ int16_t __cdecl hkSdlAxis(void* pad, int a) {
+@@ -161,7 +178,7 @@ int16_t __cdecl hkSdlAxis(void* pad, int a) {
+             s->at.store(now, std::memory_order_relaxed);
+         }
+     }
+-    return v;
++    return (a == kSdlRightX || a == kSdlRightY) && padBlocked(kPadLook) ? 0 : v;
+ }
+ 
+ // Looks for SDL3.dll and hooks it; no SDL function is called. Looked for again every 2 s, so an SDL3.dll the layer
+@@ -300,6 +317,9 @@ bool keyDownRaw(int vk) { return g_key(vk) < 0; }
+ // selftest.exe: the key reader the hook calls through, so blocking is checked with a key held and no key pressed.
+ void inputKeySourceForTest(SHORT(WINAPI* fn)(int)) { g_key = fn; }
+ 
++// Likewise for pads.
++void inputPadSourceForTest(DWORD(WINAPI* fn)(DWORD, XINPUT_STATE*)) { g_pad = fn; }
++
+ WORD padButtonsRaw() {
+     pollPads();
+     return g_merged.wButtons;
+@@ -322,6 +342,8 @@ PerfStat inputPerfTake() {
+ void inputEndFrame() {
+     g_block = g_blockNext;
+     for (int i = 0; i < 4; i++) g_keyBlock[i] = g_keyBlockNext[i], g_keyBlockNext[i] = 0;
++    g_padBlock = g_padBlockNext;
++    g_padBlockNext = 0;
+     g_blockAt = GetTickCount64();
+     g_blockNext = 0;
+ }
+@@ -332,6 +354,8 @@ VH_API void blockGameKey(int vk) {
+     if (vk > 0 && vk < 256) g_keyBlockNext[vk >> 6] |= 1ull << (vk & 63);
+ }
+ 
++VH_API void blockGamePad(WORD buttons, BOOL rightStick) { g_padBlockNext |= buttons | (rightStick ? kPadLook : 0); }
++
+ VH_API BOOL getPadState(VhPad* out) {
+     if (!out) return FALSE;
+     pollPads();
+diff --git a/tests/selftest.cpp b/tests/selftest.cpp
+index e3a67fa..2829823 100644
+--- a/tests/selftest.cpp
++++ b/tests/selftest.cpp
+@@ -317,6 +317,50 @@ std::string typed(SHORT(WINAPI* source)(int), DWORD vk, int cap = 8) {
+     return std::to_string(keyToText(vk, b, cap)) + ":" + b;
+ }
+ 
++// blockGamePad through the real XInputGetState hook, with a stand-in pad: LB, A and D-pad Left held, both sticks pushed.
++DWORD WINAPI heldPad(DWORD slot, XINPUT_STATE* s) {
++    if (slot) return ERROR_DEVICE_NOT_CONNECTED;
++    *s = {1, {XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_LEFT, 0, 0, 5000, 6000, 7000, 8000}};
++    return ERROR_SUCCESS;
++}
++
++void padTests() {
++    auto get = reinterpret_cast<DWORD(WINAPI*)(DWORD, XINPUT_STATE*)>(
++        GetProcAddress(GetModuleHandleW(L"xinput1_4.dll"), "XInputGetState"));
++    if (!get) return expect(false, "xinput1_4.dll");
++    inputPadSourceForTest(&heldPad);
++    auto game = [&](WORD buttons, SHORT rx) {
++        XINPUT_STATE s{};
++        get(0, &s);
++        return s.Gamepad.wButtons == buttons && s.Gamepad.sThumbRX == rx && (s.Gamepad.sThumbRY != 0) == (rx != 0) &&
++               s.Gamepad.sThumbLX == 5000;
++    };
++    const WORD all = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_LEFT;
++    inputEndFrame();
++    expect(game(all, 7000), "pad: no block, the game sees it all");
++    blockGamePad(XINPUT_GAMEPAD_DPAD_LEFT, FALSE);
++    inputEndFrame();
++    expect(game(all & ~XINPUT_GAMEPAD_DPAD_LEFT, 7000), "pad: one button blocked, the rest and the sticks reach the game");
++    blockGamePad(XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_LEFT_SHOULDER, TRUE);
++    inputEndFrame();
++    VhPad raw{};
++    expect(game(XINPUT_GAMEPAD_A, 0), "pad: combo and right stick blocked, A and the left stick reach the game");
++    expect(getPadState(&raw) && raw.buttons == all && raw.thumbRX == 7000, "pad: plugins still read everything");
++    blockGameInput(VH_BLOCK_PAD_NAV);
++    inputEndFrame();
++    expect(game(XINPUT_GAMEPAD_LEFT_SHOULDER, 7000), "pad: VH_BLOCK_PAD_NAV as before");
++    blockGameInput(VH_BLOCK_PAD_NAV);
++    blockGamePad(XINPUT_GAMEPAD_LEFT_SHOULDER, TRUE);
++    inputEndFrame();
++    expect(game(0, 0), "pad: both kinds of block at once");
++    inputEndFrame();
++    expect(game(all, 7000), "pad: the blocks lapse the next frame");
++    blockGamePad(XINPUT_GAMEPAD_A, TRUE);
++    inputEndFrame();
++    Sleep(600);
++    expect(game(all, 7000), "pad: a block lapses when frames stop");
++}
++
+ void inputTests() {
+     inputStart();  // hooks GetAsyncKeyState in this process, as in the game's
+     inputKeySourceForTest(&upHeld);
+@@ -539,7 +583,9 @@ int wmain(int argc, wchar_t** argv) {
+     parserTests();
+     tracerTests();
+     saveHoldTests();
+-    inputTests();    cutoffTests();
++    inputTests();
++    padTests();
++    cutoffTests();
+     // Before any search (or after one that found nothing) every feature that needs an engine pattern is off, and says
+     // which pattern.
+     expect(patternNeed({P_PIN, P_UNPIN}) == "off: engine pattern pin, unpin not found in this game (see ViceHook.log)",
+-- 
+2.56.0.windows.4
+

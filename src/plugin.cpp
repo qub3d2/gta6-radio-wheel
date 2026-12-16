@@ -1,7 +1,7 @@
 // Radio Wheel: a round radio station selector for GTA VI (build 1.0.2.1) on ViceHook.
 //
-// Hold the wheel key (Z by default) in a vehicle with a radio, or on foot while listening on headphones. The stations sit on a ring with "Radio off" at
-// the top; move the mouse (or the right stick) toward one and let go of the key to tune to it. While the wheel
+// Hold the wheel key (Z by default) in a vehicle with a radio, or on foot while
+// listening on headphones. The stations sit on a ring with "Radio off" at the bottom; move the mouse (or the right stick) toward one and let go of the key to tune to it. While the wheel
 // is open the mouse is kept from the game, so the camera stays still.
 //
 // Scroll down (or click the right stick) for the On Demand page: the podcasts, see ondemand.h. Space or Y picks the
@@ -17,8 +17,8 @@
 // index, rva 0x5335960). Every code site used is compared byte for byte with build 1.0.2.1 first, and an entry
 // the game doesn't take within a few seconds is put back. A switch that works sets Method=list in the ini.
 //
-// Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
-// RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
+// Station names: GET_RADIO_STATION_NAME returns a 32-bit key, which the game's own text lookup turns into the name.
+// The [Names] section of RadioWheel.ini can give a key another name.
 
 #include "camera.h"
 #include "gametext.h"
@@ -2633,7 +2633,7 @@ void filterScreen(bool on) {
 
 // The controller's way in: hold LB, then D-pad Left. Alone, LB is the game's weapon wheel and D-pad Left its radio menu,
 // so the combo is kept from the game until both are let go, and the right stick until it's back in the middle.
-// blockGamePad is a local addition to ViceHook (C:\gta\vicehook); without it the combo is off.
+// blockGamePad is a addition to ViceHook (patches/vicehook-block-game-pad.patch); without it the combo is off.
 class PadCombo {
 public:
     bool held = false;       // the combo is down: the wheel should be open

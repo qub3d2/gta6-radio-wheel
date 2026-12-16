@@ -1,0 +1,231 @@
+# Radio Wheel for GTA VI
+
+A round, GTA V-style radio station selector for GTA VI on PC. Hold a key, point at a station, let go.
+
+It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1** running on [vodka](https://github.com/skuza-oss/vodka).
+
+![The radio wheel open in a car, with the station, song and artist in the middle](docs/images/wheel.jpg)
+
+> **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel works without them (numbered or named badges, and a plain font), and you can [make them from your own copy](#logos-and-the-games-font).
+
+## Features
+
+- **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
+- **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
+- **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown.
+- **In vehicles and on foot**, while you listen on headphones.
+- **Keyboard and mouse, or controller.**
+- **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
+- **Screen filter** like the game's Focus mode, and optional slow motion.
+- **More than 30 settings**, changed in game through [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) or in a text file. Changes show at once.
+
+## Screenshots
+
+| On Demand podcasts | Black and white logos, with the Menyoo page |
+|---|---|
+| ![Podcast page with episode title and seek bar](docs/images/on-demand.jpg) | ![Grey logos beside the Menyoo settings menu](docs/images/menyoo-black-and-white.jpg) |
+
+| A station unlocked later in the story |
+|---|
+| ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
+
+Some of these were taken during development, so small details differ from the current version.
+
+## Controls
+
+| Action | Keyboard and mouse | Controller |
+|---|---|---|
+| Open the wheel | Hold **Z** | Hold **LB**, then hold **D-pad Left** |
+| Choose | Move the mouse | Right stick |
+| Switch to it | Let go of Z | Let go |
+| Radio / On Demand | Mouse wheel | Click the right stick |
+| Next episode | Space | Y |
+| Previous episode | Ctrl | - |
+| Play or pause | Shift | X |
+| Skip back / ahead | Right / left mouse button | B / A |
+
+The last four rows apply to the On Demand page.
+
+## Requirements
+
+- GTA VI, Xbox Series build 1.0.2.1. The plugin compares the game's code with that build before touching it. On another build, switching stations is off.
+- [vodka](https://github.com/skuza-oss/vodka). Developed with v0.7.5 plus some extra pull requests. Other compatibility layers are untested.
+- [ViceHook](https://github.com/0x000NULL/vicehook). Developed with 0.10.0.
+- Optional: [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
+- Optional: ViceHook built with [this patch](patches/vicehook-block-game-pad.patch), for the [controller](#controller).
+
+Use it in story mode only.
+
+## Install
+
+1. Install ViceHook, and check that it loads.
+2. Download the zip from [Releases](../../releases).
+3. Copy the contents of its `mods` folder into your `mods` folder, next to `ViceHook.dll`:
+
+   ```
+   mods/
+     RadioWheel.asi
+     RadioWheel/               badge_round.png, badge_square.png, off.png
+     menyooStuff/plugins/      RadioWheelMenu.dll (only for Menyoo)
+   ```
+
+4. Start the game, or press **Insert** to reload plugins. Get in a car and hold **Z**.
+
+`RadioWheel.ini` is written the first time it runs. To uninstall, delete these files, `RadioWheel.ini` and `RadioWheel.log`.
+
+### Controller
+
+The LB + D-pad Left combo has to keep those buttons from the game, which ViceHook can't do yet. Apply the patch to ViceHook's source and build it:
+
+```
+git am path/to/vicehook-block-game-pad.patch
+```
+
+Without the patch everything else works, and `RadioWheel.log` says that the combo is off.
+
+### Logos and the game's font
+
+The scripts in `tools` need Python with `pip install pillow numpy fonttools`.
+
+**Font:** with the game running on vodka, this reads the radio list's font from memory:
+
+```
+python tools/extract_font.py path/to/mods/RadioWheel/font.ttf
+```
+
+**Station logos:** take 16:9 screenshots of the game's own radio list, then name the five logos in each from left to right, with `-` to skip one. The names are in `HASH` in [cut_logos.py](tools/cut_logos.py).
+
+```
+python tools/cut_logos.py path/to/mods/RadioWheel/logos shot1.png=Circoloco,Cocoteo,DirtySouth,Emotion,Flash
+```
+
+**Podcast logos:** the same, with the game's On Demand list and [cut_podcasts.py](tools/cut_podcasts.py). Then make the black and white sets:
+
+```
+python tools/cut_podcasts.py path/to/mods/RadioWheel/logos shot2.png=DrunkKings,FinalAct,-,SafeTrap,VCTrueStories
+python tools/grey_logos.py path/to/mods/RadioWheel/logos
+```
+
+## Customization
+
+In game, open Menyoo and go to **Main Menu > Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
+
+### Logos
+
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `LogoShape` | `round` | `round`, `square` | Shape of the logos |
+| `LogoColor` | `color` | `color`, `bw` | Logos in color, or in black and white |
+| `UnselectedOpacity` | 80 | 0 to 100 | How solid the other stations' logos are |
+| `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
+| `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
+| `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
+
+### Selection ring
+
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `RingColor` | `blue` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, or a code like `FF5FA8` | Color of the ring around the selected station |
+| `RingThickness` | 100 | 0 to 300 | How thick the ring is. 0: no ring |
+
+### Text
+
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `TextColor` | `white` | Same as `RingColor` | Color of all the text |
+| `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
+| `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
+| `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
+| `StationCase` | `caps` | `caps`, `normal` | `STATION NAME` or `Station Name` |
+| `TitleCase` | `caps` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
+| `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
+| `ArtistFirst` | `no` | `yes`, `no` | Artist above the title, as in GTA V |
+| `TextOutline` | `yes` | `yes`, `no` | The black outline around the text |
+| `TextSize` | 100 | 50 to 200 | Size of the text |
+| `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
+| `TextOpacity` | 100 | 0 to 100 | How solid the text is |
+
+### Wheel and controls
+
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `Key` | `Z` | A letter, a digit, `F1` to `F24`, `Tab`, `CapsLock`, `Alt`, `Ctrl`, `Shift`, `Mouse3` to `Mouse5` | The key to hold |
+| `MouseScale` | `1.0` | 0.05 to 20 | How far the mouse moves the selection |
+| `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller with LB, then D-pad Left |
+| `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
+| `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
+| `OnDemand` | `yes` | `yes`, `no` | The podcast page |
+| `ShowControls` | `yes` | `yes`, `no` | The buttons listed on the podcast page |
+| `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
+| `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
+| `WheelY` | 46 | 30 to 70 | Where the middle is, from the top of the screen |
+| `BackgroundDim` | 35 | 0 to 90 | How much the game darkens behind the wheel |
+| `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
+| `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |
+| `FilterStrength` | 100 | 10 to 100 | How strong the screen filter is |
+| `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
+
+To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
+
+## Troubleshooting
+
+Look in `RadioWheel.log`, next to the plugin, first.
+
+| Problem | What to check |
+|---|---|
+| Numbers in place of logos | The logos aren't included. See [Logos and the game's font](#logos-and-the-games-font). |
+| The wheel doesn't open | You need to be in a vehicle with a radio, or on foot with the radio playing on headphones. |
+| The controller combo does nothing | It needs the [patched ViceHook](#controller), and LB has to be held first. |
+| Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
+| Settings aren't in Menyoo | Check that `RadioWheelMenu.dll` is in `menyooStuff/plugins`, then use Menyoo's Reload Plugins. |
+
+Leave `Trace` at 0. Its other values are slow diagnostics from when the radio code was being worked out.
+
+## To do
+
+- [ ] Finish testing the controller combo and the On Demand buttons in game
+- [ ] Previous episode on the controller
+- [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
+- [ ] An easier way to get logos, without naming them by hand
+- [ ] Support for other game builds
+- [ ] Test on other compatibility layers
+- [ ] Favorites, and hiding or reordering stations
+- [ ] Remove the old `Trace` diagnostics from the plugin
+- [ ] Put the test program, which runs the plugin against a simulated game, in the repository
+
+## Build it yourself
+
+You need Windows, CMake 3.21 or later, and Visual Studio 2022 with the C++ tools. The ViceHook SDK is included.
+
+```
+cmake -S . -B build -A x64
+cmake --build build --config Release
+```
+
+This makes `RadioWheel.asi` and `RadioWheelMenu.dll` in `build/Release`.
+
+| Path | Contents |
+|---|---|
+| `src/plugin.cpp` | The wheel, input, switching stations, podcasts |
+| `src/settings.h` | Every look setting, shared with the Menyoo page |
+| `src/ondemand.h` | The podcast episodes |
+| `src/camera.h`, `gametext.h`, `ring.h` | Holding the camera, drawing text, drawing the ring |
+| `menyoo/menu.cpp` | The Menyoo page |
+| `tools/` | Scripts for logos, the font and the images |
+| `SDK/` | ViceHook's plugin SDK |
+
+How station switching works is explained at the top of [plugin.cpp](src/plugin.cpp).
+
+## Credits
+
+- [ViceHook](https://github.com/0x000NULL/vicehook) by Ethan Aldrich: the plugin host and SDK (MIT, [license](SDK/LICENSE-vicehook))
+- The native function names in the SDK: Creative Commons Attribution 4.0 ([license](SDK/LICENSE-nativedb))
+- [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12): the in-game settings menu
+- [vodka](https://github.com/skuza-oss/vodka): the compatibility layer
+- Written with the help of [Claude Code](https://claude.com/claude-code)
+
+## License
+
+[MIT](LICENSE) for this project's own code. The files in `SDK` keep their own licenses.
+
+This is an unofficial fan project, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. Grand Theft Auto and the station names and logos in the screenshots belong to their owners.

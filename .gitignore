@@ -1,2 +1,7 @@
 build/
 *.log
+__pycache__/
+*.pyc
+# made from your own copy of the game: not for sharing
+font.ttf
+logos/
