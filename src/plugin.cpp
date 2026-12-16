@@ -151,6 +151,12 @@ const Site kSites[] = {
     {0x5335960, {0x39, 0x91, 0x40, 0x08, 0x00, 0x00, 0x76, 0x08, 0x89, 0xD0, 0x48, 0x8B, 0x44, 0xC1, 0x40, 0xC3}},
     // emitter update: current +0x1C0 against requested +0x1D0
     {0x2432456, {0x48, 0x8B, 0x86, 0xC0, 0x01, 0x00, 0x00, 0x48, 0x8B, 0xBE, 0xD0, 0x01, 0x00, 0x00}},
+    // the station request resolver: list count +0x294, list +0x298
+    {0x5259E40, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0x94, 0x02, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD0,
+                 0x74, 0x70, 0x48, 0x8B, 0x91, 0x98, 0x02, 0x00, 0x00}},
+    // the on/off request resolver: list count +0x2B4, list +0x2B8 (0x14-byte records, value first)
+    {0x5259D40, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0xB4, 0x02, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD0,
+                 0x74, 0x59, 0x48, 0x8B, 0x91, 0xB8, 0x02, 0x00, 0x00}},
     // emitter update: +0x200 == 1 turns the radio on, == 2 off (into +0x3D7)
     {0x24323AF, {0x8B, 0x86, 0x00, 0x02, 0x00, 0x00, 0x83, 0xF8, 0x01, 0x74, 0x09, 0x83, 0xF8, 0x02, 0x75, 0x0C,
                  0x31, 0xC0, 0xEB, 0x02, 0xB0, 0x01, 0x88, 0x86, 0xD7, 0x03, 0x00, 0x00}},
@@ -219,18 +225,43 @@ bool inRadioVehicle() {
     return AUDIO::DOES_PLAYER_VEH_HAVE_RADIO() != FALSE;
 }
 
-// Waits up to `ms` for the station to read `want`.
-bool waitForStation(int want, DWORD ms) {
-    for (DWORD t = 0; t < ms; t += 50) {
-        if (stationIndex() == want) return true;
-        WAIT(50);
-    }
-    return stationIndex() == want;
+// The game's radio list writes the first record of two request lists on the emitter the player hears, which
+// its resolvers (rva 0x5259E40, 0x5259D40) take on the next update:
+//   station: list +0x298 (count +0x294), 0x18-byte records {station object, u32 sequence, ..., int priority}
+//   on/off:  list +0x2B8 (count +0x2B4), 0x14-byte records {int 1 on / 2 off, u32 sequence, ...}
+// The sequence rises ~100 a second in the game's writes; the wheel bumps it by one. The radio's on flag is
+// +0x3D7 (GET_PLAYER_RADIO_STATION_INDEX keeps the last station while it's off).
+
+struct Entry {
+    unsigned char* rec;  // nullptr if the list is empty or unreadable
+};
+
+Entry firstEntry(unsigned char* e, size_t countOff, size_t listOff, size_t size) {
+    uint32_t n = *reinterpret_cast<uint32_t*>(e + countOff);
+    auto list = *reinterpret_cast<unsigned char**>(e + listOff);
+    if (!n || n > 64 || !list || !readable(list, size)) return {nullptr};
+    return {list};
 }
 
-// The game's radio list writes the first record of the emitter's request list (+0x298, count +0x294):
-// {station object, u32 sequence (rises ~100 a second), u32, int priority 8, ...}. The resolver (rva
-// 0x5259E40) takes that record into +0x1D0 on the next update and the emitter retunes. The wheel does the same.
+bool radioOn(const Radio& r) { return r.emitter[0x3D7] != 0; }
+
+// The station the player hears, or kOff.
+int heardStation() {
+    Radio r;
+    if (g_sitesOk && findRadio(0, r) && !radioOn(r)) return kOff;
+    return stationIndex();
+}
+
+bool waitFor(DWORD ms, bool (*done)(int), int arg) {
+    for (DWORD t = 0; t < ms; t += 50) {
+        if (done(arg)) return true;
+        WAIT(50);
+    }
+    return done(arg);
+}
+
+bool isHeard(int target) { return heardStation() == target; }
+
 void tuneTo(int target) {
     if (g_method == 1) {
         showNotification("Radio Wheel: switching didn't work on this game (see RadioWheel.log)");
@@ -240,34 +271,48 @@ void tuneTo(int target) {
         showNotification("Radio Wheel: this game build's radio code isn't the one it knows");
         return;
     }
-    if (target == kOff) {
-        showNotification("Radio Wheel: turning the radio off isn't supported yet");
-        return;
-    }
     Radio r;
     if (!findRadio(target, r)) {
         logf("tune to %d: the vehicle's radio or that station wasn't found", target);
         return;
     }
-    uint32_t n = *reinterpret_cast<uint32_t*>(r.emitter + 0x294);
-    auto list = *reinterpret_cast<unsigned char**>(r.emitter + 0x298);
-    if (!n || n > 64 || !list || !readable(list, 0x18)) {
-        logf("tune to %d: the radio's request list is empty (n=%u)", target, n);
+    Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
+    Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
+    if (!st.rec || !on.rec) {
+        logf("tune to %d: a request list is empty (station %p, on/off %p)", target, static_cast<void*>(st.rec),
+             static_cast<void*>(on.rec));
         return;
     }
-    auto station = reinterpret_cast<unsigned char**>(list);
-    auto seq = reinterpret_cast<uint32_t*>(list + 8);
-    unsigned char* oldStation = *station;
-    uint32_t oldSeq = *seq;
-    int from = stationIndex();
-    if (g_method == 0)
-        logf("first switch: %d -> %d, emitter %p, list n=%u, entry station %p seq %u prio %d, target %p", from,
-             target, static_cast<void*>(r.emitter), n, static_cast<void*>(oldStation), oldSeq,
-             *reinterpret_cast<int32_t*>(list + 0x10), static_cast<void*>(r.station));
-    *seq = oldSeq + 1;
-    *station = r.station;
-    if (waitForStation(target, g_method == 2 ? 1500 : 3000)) {
-        if (g_method == 0) {
+    auto stStation = reinterpret_cast<unsigned char**>(st.rec);
+    auto stSeq = reinterpret_cast<uint32_t*>(st.rec + 8);
+    auto onValue = reinterpret_cast<int32_t*>(on.rec);
+    auto onSeq = reinterpret_cast<uint32_t*>(on.rec + 4);
+    unsigned char* oldStation = *stStation;
+    uint32_t oldStSeq = *stSeq, oldOnSeq = *onSeq;
+    int32_t oldOn = *onValue;
+    int from = heardStation();
+    bool learning = g_method == 0;
+    if (learning)
+        logf("first switch: %d -> %d, emitter %p, station entry %p seq %u, on/off entry %d seq %u, target %p", from,
+             target, static_cast<void*>(r.emitter), static_cast<void*>(oldStation), oldStSeq, oldOn, oldOnSeq,
+             static_cast<void*>(r.station));
+    bool touchOn = false, touchSt = false;
+    if (target == kOff) {
+        *onSeq = oldOnSeq + 1;
+        *onValue = 2;
+        touchOn = true;
+    } else {
+        if (from == kOff || oldOn != 1) {
+            *onSeq = oldOnSeq + 1;
+            *onValue = 1;
+            touchOn = true;
+        }
+        *stSeq = oldStSeq + 1;
+        *stStation = r.station;
+        touchSt = true;
+    }
+    if (waitFor(learning || touchOn ? 3000 : 1500, isHeard, target)) {
+        if (learning) {
             g_method = 2;
             iniSet("RadioWheel", "Method", "list");
             logf("the station is now %d: switching works", target);
@@ -275,16 +320,25 @@ void tuneTo(int target) {
         }
         return;
     }
-    int now = stationIndex();
-    if (now == from && *station == r.station) {  // nothing took it: put the entry back
-        *station = oldStation;
-        *seq = oldSeq;
+    int now = heardStation();
+    if (now == from) {  // nothing took it: put the entries back
+        if (touchSt && *stStation == r.station) {
+            *stStation = oldStation;
+            *stSeq = oldStSeq;
+        }
+        if (touchOn) {
+            *onValue = oldOn;
+            *onSeq = oldOnSeq;
+        }
     }
-    logf("tune to %d: the station reads %d (was %d)%s", target, now, from, now == from ? ", entry restored" : "");
-    if (g_method == 0 && now == from) {
+    logf("tune to %d: the radio reads %d (was %d)%s", target, now, from, now == from ? ", entries restored" : "");
+    if (learning && target != kOff && now == from) {
         g_method = 1;
         iniSet("RadioWheel", "Method", "none");
         showNotification("Radio Wheel: switching didn't work (see RadioWheel.log)");
+    } else if (now != target) {
+        showNotification(target == kOff ? "Radio Wheel: the radio didn't turn off (see RadioWheel.log)"
+                                        : "Radio Wheel: the station didn't change (see RadioWheel.log)");
     }
 }
 
@@ -679,7 +733,7 @@ void scriptMain() {
                     slots.clear();
                     slots.push_back({kOff, "Radio off"});
                     for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i)});
-                    current = stationIndex();
+                    current = heardStation();
                     sel = 0;
                     for (size_t i = 0; i < slots.size(); ++i)
                         if (slots[i].station == current) sel = static_cast<int>(i);
