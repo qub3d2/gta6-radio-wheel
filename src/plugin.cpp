@@ -1944,6 +1944,16 @@ uint32_t textHash(const std::string& s) {
     return h + (h << 15);
 }
 
+// Capitals, accented letters included, as the game's radio list shows song texts.
+std::string upper(const char* utf8) {
+    wchar_t w[256];
+    char out[768];
+    if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, 256)) return utf8;
+    CharUpperW(w);
+    if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, sizeof out, nullptr, nullptr)) return utf8;
+    return out;
+}
+
 // Looked up again every quarter second, or at once for another station.
 const Song& songOn(int station) {
     static Song song;
@@ -1964,8 +1974,8 @@ const Song& songOn(int station) {
     if (number > 1) {
         char buf[256];
         std::string n = std::to_string(number);
-        if (gameTextRaw(textHash(n + "S"), buf, sizeof buf, true)) song.title = buf;
-        if (gameTextRaw(textHash(n + "A"), buf, sizeof buf, true)) song.artist = buf;
+        if (gameTextRaw(textHash(n + "S"), buf, sizeof buf, true)) song.title = upper(buf);
+        if (gameTextRaw(textHash(n + "A"), buf, sizeof buf, true)) song.artist = upper(buf);
     }
     logf("song: station %d number %u \"%s\" / \"%s\"", station + 1, number, song.title.c_str(), song.artist.c_str());
     return song;
