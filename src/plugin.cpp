@@ -2120,15 +2120,18 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
     const float aspect = windowAspect();
     const float cx = g_num[kWheelX], cy = g_num[kWheelY], scale = g_num[kWheelSize];
     const bool round = g_on[kRound];
-    // ring radius and badge sizes, as fractions of window height; 23 badges just clear each other
+    // ring radius and badge sizes, as fractions of window height
     const float R = scale * (round ? 0.32f : 0.345f);
-    const float badgeH = scale * g_num[kUnselectedSize] * (round ? 0.078f : 0.064f);
-    const float selH = scale * g_num[kSelectedSize] * (round ? 0.090f : 0.080f);
+    // more stations can be picked up in the game: past 24 the badges shrink to stay clear of each other
+    const int n = static_cast<int>(slots.size());
+    const float gap = 2 * R / scale * std::sin(kPi / n);
+    const float fit = scale * (std::min)(1.0f, round ? gap / 0.080f : gap * 0.7071f / 0.0635f);
+    const float badgeH = fit * g_num[kUnselectedSize] * (round ? 0.078f : 0.064f);
+    const float selH = fit * g_num[kSelectedSize] * (round ? 0.090f : 0.080f);
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
 
     drawRect(0, 0, 1, 1, static_cast<uint32_t>(255 * g_num[kDim] * shown));  // the scene a little darker, so the text reads in daylight
 
-    const int n = static_cast<int>(slots.size());
     auto badge = [&](int i) {
         float a = kPi / 2 + 2 * kPi * i / n;
         float x = cx + toX(R * std::cos(a)), y = cy + R * std::sin(a);
@@ -2147,7 +2150,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown) {
         }
         int ring = slots[i].station == kOff ? g_texOffRing : g_texRing;
         if (isSel && ring >= 0) {  // its hole stays the same size, so a thicker one grows outwards
-            const float size = (h + 0.010f * scale) * ringGrowth() * 72 / 79;
+            const float size = (h + 0.010f * fit) * ringGrowth() * 72 / 79;
             drawImage(ring, x - toX(size / 2), y - size / 2, toX(size), size, shown);
         }
     };

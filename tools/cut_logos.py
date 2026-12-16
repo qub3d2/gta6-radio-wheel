@@ -28,6 +28,7 @@ HASH = {
     "Stockyard": 0xCBECB4F9,
     "Symphony": 0x52D5C2C4,
     "Wipe": 0xCBCA9AA8,
+    "Thrillbilly": 0xFD094486,  # joins the list once picked up in the game
     "VCRR": 0xA7E557A1,
     "ViceCity": 0xF7AA5DA0,
     "VRock": 0xC93A6878,
@@ -36,6 +37,7 @@ HASH = {
 }
 N = 160
 FIT = 0.80  # the square logo's side on the round badge
+FITS = {"Thrillbilly": 0.96}  # busy up to its edges, with nothing in its corners
 
 
 def mask(draw):
@@ -62,7 +64,7 @@ def main(out, shots):
             tile = cut(N)
             tile.putalpha(square)
             tile.save(os.path.join(out, "square", file))
-            n = round(N * FIT / 2) * 2
+            n = round(N * FITS.get(name, FIT) / 2) * 2
             pad = (N - n) // 2 + 2
             badge = Image.fromarray(np.pad(np.asarray(cut(n))[2:-2, 2:-2], ((pad, pad), (pad, pad), (0, 0)), "edge"))
             badge.putalpha(circle)
