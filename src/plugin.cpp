@@ -370,6 +370,15 @@ DWORD g_nextArmCheck;
 
 bool inImage(uint64_t a) { return a >= g_imgLo && a < g_imgHi; }
 
+bool safeCopy(void* dst, const void* src, size_t n) {
+    __try {
+        memcpy(dst, src, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // Game-code return addresses among the stack's first 96 slots; stops quietly at the end of the stack.
 void scanStack(uint64_t rsp, uint64_t* rets) {
     int n = 0;
@@ -392,11 +401,58 @@ uint64_t readWatched(int which) {
     }
 }
 
+// Trace=8: an execute breakpoint at rva 0xC3F4A3, in the text object's resolve (rva 0xC3F3E0) right after the
+// text is found: rsi = the text object (key64 at +0x20, dictionary at +0x28), rdi = the text or null.
+struct TextRec {
+    uint64_t key;
+    uint32_t dict;
+    uint64_t caller;
+    char text[112];
+};
+constexpr int kMaxTextRecs = 1500;
+TextRec g_textRecs[kMaxTextRecs];
+std::atomic<int> g_textRecCount{0};
+int g_textRecsLogged = 0;
+uint64_t g_execRva = 0;
+
+void recordText(const CONTEXT* c) {
+    uint64_t key = 0;
+    uint32_t dict = 0;
+    if (!safeCopy(&key, reinterpret_cast<const void*>(c->Rsi + 0x20), 8)) return;
+    safeCopy(&dict, reinterpret_cast<const void*>(c->Rsi + 0x28), 4);
+    int n = g_textRecCount.load();
+    if (n > kMaxTextRecs) n = kMaxTextRecs;
+    for (int i = 0; i < n; ++i)
+        if (g_textRecs[i].key == key && g_textRecs[i].dict == dict) return;
+    int i = g_textRecCount.fetch_add(1);
+    if (i >= kMaxTextRecs) return;
+    TextRec& r = g_textRecs[i];
+    r.key = key;
+    r.dict = dict;
+    uint64_t rets[6] = {};
+    scanStack(c->Rsp, rets);
+    r.caller = rets[1];  // rets[0] is 0xC3F3E0's own caller frame most of the time; keep the next for context
+    r.text[0] = 0;
+    if (c->Rdi && safeCopy(r.text, reinterpret_cast<const void*>(c->Rdi), sizeof r.text - 1)) {
+        r.text[sizeof r.text - 1] = 0;
+        for (char* q = r.text; *q; ++q)
+            if (static_cast<unsigned char>(*q) < 0x20) *q = ' ';
+    }
+}
+
 LONG CALLBACK watchHandler(EXCEPTION_POINTERS* ep) {
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT* c = ep->ContextRecord;
     DWORD64 dr6 = c->Dr6;
     if (!(dr6 & 0xF) || !(c->Dr7 & 0x55)) return EXCEPTION_CONTINUE_SEARCH;
+    if (g_execRva && (dr6 & 1) && c->Rip == g_imgLo + g_execRva) {
+        g_inHandler.fetch_add(1);
+        recordText(c);
+        c->Dr6 = 0;
+        c->EFlags |= 0x10000;  // resume flag: run the instruction without trapping again
+        g_inHandler.fetch_sub(1);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     g_inHandler.fetch_add(1);
     int which = (dr6 & 1) ? 0 : (dr6 & 2) ? 1 : (dr6 & 4) ? 2 : 3;
     uint64_t rets[6] = {};
@@ -615,14 +671,6 @@ void traceTick() {
 std::vector<uint32_t> g_scanKeys;
 std::atomic<bool> g_scanStarted{false};
 
-bool safeCopy(void* dst, const void* src, size_t n) {
-    __try {
-        memcpy(dst, src, n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
 
 std::string textAt(uint64_t addr) {
     if (addr < 0x10000 || addr > 0x7FFFFFFFFFFF) return {};
@@ -1333,6 +1381,38 @@ void watch7Tick() {
     if (HANDLE th = CreateThread(nullptr, 0, watch7Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
+
+// ---- Trace=8: log every text the game resolves (key, dictionary, text) -----------------------------------------
+void text8Tick() {
+    static bool armed = false;
+    if (g_traceMode != 8 || !g_sitesOk) return;
+    int n = g_textRecCount.load();
+    if (n > kMaxTextRecs) n = kMaxTextRecs;
+    for (; g_textRecsLogged < n; ++g_textRecsLogged) {
+        const TextRec& r = g_textRecs[g_textRecsLogged];
+        logf("text8: key %016llX dict %08X caller rva 0x%llX \"%s\"", static_cast<unsigned long long>(r.key), r.dict,
+             static_cast<unsigned long long>(r.caller), r.text);
+    }
+    if (armed) return;
+    armed = true;
+    static const unsigned char site[] = {0x8A, 0x4E, 0x2F, 0x48, 0x85, 0xFF, 0x0F, 0x94, 0xC0};
+    if (memcmp(g_base + 0xC3F4A3, site, sizeof site) != 0) {
+        logf("text8: code at rva 0xC3F4A3 isn't the expected one; not arming");
+        return;
+    }
+    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+    for (int i = 0; i < count && i < 64; ++i)
+        logf("text8: station %d (wheel %d) name key %08X", i, i + 1,
+             static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    ensureVeh();
+    g_execRva = 0xC3F4A3;
+    uint64_t addr = reinterpret_cast<uint64_t>(g_base + 0xC3F4A3);
+    ArmJob job{{addr, 0, 0, 0}, true, 1};  // DR0 enabled, execute (RW 00, LEN 00)
+    int threads = runArm(job);
+    g_armed = true;
+    logf("text8: breakpoint set on %d threads; open the game's radio list and browse it", threads);
+}
+
 void dumpTracks() {
     Radio r;
     if (!findRadio(0, r)) return;
@@ -1568,6 +1648,7 @@ void scriptMain() {
         solve5Tick();
         solve6Tick();
         watch7Tick();
+        text8Tick();
         WAIT(0);
     }
 }
