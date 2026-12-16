@@ -6,7 +6,7 @@ enum Page { kLogos, kRing, kText, kWheel, kPages };
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kNumbers
 };
 struct Number {
     const char* key;
@@ -29,12 +29,13 @@ const Number kNumber[kNumbers] = {
     {"BackgroundDim", kWheel, "Background Darkness", "How much the game darkens behind the wheel, in percent", 35, 0, 90, 5},
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
     {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
+    {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 100, 10, 100, 10},
 };
 
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
-    kTextOutline, kPadCombo, kSwitches
+    kTextOutline, kPadCombo, kFilter, kSwitches
 };
 struct Switch {
     const char* key;
@@ -55,4 +56,5 @@ const Switch kSwitch[kSwitches] = {
     {"ArtistFirst", kText, "yes", "no", false, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
     {"TextOutline", kText, "yes", "no", true, "Text Outline", "The black outline around the text"},
     {"PadCombo", kWheel, "yes", "no", true, "Controller: LB + D-pad Left", "Hold LB, then D-pad Left, to open the wheel"},
+    {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
 };

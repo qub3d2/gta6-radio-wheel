@@ -1825,9 +1825,11 @@ void stopHookThread() {
 
 // Runs on the script thread before a hot reload unloads the plugin, outside the loader lock.
 void slowDown(bool on);
+void filterScreen(bool on);
 
 void onUnload() {
     slowDown(false);
+    filterScreen(false);
     g_stopWork = true;
     for (int i = 0; i < 400 && g_workers.load(); ++i) Sleep(25);
     traceStop();
@@ -2189,6 +2191,50 @@ void slowDown(bool on) {
     g_slowed = want;
 }
 
+// The game's Focus look over the scene while the wheel is open: its screen effect "player_focusmode" (one of the 642 in
+// the table at rva 0xAB76118; FilterEffect in the ini names another). The natives take the joaat of the name. If Focus
+// itself is on, its effect is already playing: it is left alone, and not stopped with the wheel.
+const Hash kFocusEffect = 0x0CCBB65B;
+Hash g_filterOn = 0;  // the effect started here, 0: none
+
+Hash filterEffect() {
+    const std::string name = iniGet("RadioWheel", "FilterEffect", "");
+    if (name.empty()) return kFocusEffect;
+    uint32_t h = 0;
+    for (char c : name) {
+        h += static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    return h + (h << 15);
+}
+
+// Called each frame the wheel is open, and once as it closes.
+void filterScreen(bool on) {
+    static ULONGLONG started = 0;
+    if (!on) {
+        if (g_filterOn) GRAPHICS::_ANIMPOSTFX_STOP_STACKHASH_POSTFX(g_filterOn);
+        g_filterOn = 0;
+        return;
+    }
+    if (!g_filterOn) {
+        const Hash effect = filterEffect();
+        if (GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
+        GRAPHICS::_ANIMPOSTFX_PLAY_TAG(effect);
+        g_filterOn = effect;
+        started = GetTickCount64();
+    }
+    if (g_num[kFilterStrength] < 0.995f) GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), g_num[kFilterStrength]);
+    static bool told = false;
+    if (!told && GetTickCount64() - started > 500) {
+        told = true;
+        logf("filter: effect %08X %s", static_cast<unsigned>(g_filterOn),
+             GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterOn) ? "plays" : "was started but isn't playing");
+    }
+}
+
 // The controller's way in: hold LB, then D-pad Left. Alone, LB is the game's weapon wheel and D-pad Left its radio menu,
 // so the combo is kept from the game until both are let go, and the right stick until it's back in the middle.
 // blockGamePad is a local addition to ViceHook (C:\gta\vicehook); without it the combo is off.
@@ -2321,6 +2367,7 @@ void scriptMain() {
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
             slowDown(true);
+            filterScreen(g_on[kFilter]);
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f);
             if (!want || !inRadioVehicle()) {
@@ -2328,6 +2375,7 @@ void scriptMain() {
                 holdCamera(false);
                 open = false;
                 slowDown(false);
+                filterScreen(false);
                 if (!want && slots[sel].station != current) tuneTo(slots[sel].station);
             }
         }
