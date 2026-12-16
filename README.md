@@ -220,6 +220,7 @@ Leave `Trace` at 0. Its other values are slow diagnostics from when the radio co
 
 **Look**
 
+- [ ] Custom fonts: choose any font for the wheel's text, in game or in the settings file
 - [ ] An easier way to get logos, without naming them by hand
 - [ ] Ring color that matches the selected station's logo
 - [ ] Saved looks to switch between, including a GTA V preset
