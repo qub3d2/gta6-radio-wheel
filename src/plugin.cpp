@@ -1,12 +1,12 @@
 // Radio Wheel: a round radio station selector for GTA VI (build 1.0.2.1) on ViceHook.
 //
-// Hold the wheel key (Z by default) in a vehicle with a radio. The stations sit on a ring with "Radio off" at
+// Hold the wheel key (Z by default) in a vehicle with a radio, or on foot while listening on headphones. The stations sit on a ring with "Radio off" at
 // the top; move the mouse (or the right stick) toward one and let go of the key to tune to it. While the wheel
 // is open the mouse is kept from the game, so the camera stays still.
 //
 // How it switches. Build 1.0.2.1 has no native for it: the game's own radio list goes straight to the engine.
-// The emitter the player hears (rva 0x4FD4560 on the audio global found from rva 0x4C083B0: the vehicle's when
-// its radio is on, else the player's own) keeps a list of station requests (+0x298, count +0x294). Its update
+// The emitter the player hears (rva 0x4FD4560 on the audio global found from rva 0x4C083B0: the player's own, which
+// is the headphones, when its radio is on, else the vehicle's) keeps a list of station requests (+0x298, count +0x294). Its update
 // (rva 0x2432340) resolves them each frame (rva 0x5259E40) into +0x1D0 and retunes when that differs from the
 // current station (+0x1C0). The game's list rewrites the first request's station and sequence; so does the
 // wheel, with the station object from the audio global's list (+0x40, count +0x840; GET_RADIO_STATION_NAME's
@@ -42,6 +42,7 @@ constexpr int kOff = 255;  // GET_PLAYER_RADIO_STATION_INDEX's answer with the r
 constexpr uint64_t kGetIndex = 0x3F95236C1750883Bull;
 
 HMODULE g_module;
+bool g_on[kSwitches];
 std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 
 // Settings (RadioWheel.ini)
@@ -148,17 +149,17 @@ struct Site {
 };
 // Build 1.0.2.1's code at each place the offsets and calls below come from.
 const Site kSites[] = {
-    // player vehicle radio on?: rax = [audio global]; ecx = [rax+0xFA0]; rdx = [rax+0xFA8]; call lookup;
+    // the player's own radio on?: rax = [audio global]; ecx = [rax+0xFA0]; rdx = [rax+0xFA8]; call lookup;
     // al = [result+0x3D7]
     {0x4C083B0, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x3D, 0x4A, 0xF5, 0x05, 0x8B, 0x88, 0xA0, 0x0F, 0x00,
                  0x00, 0x48, 0x8B, 0x90, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0xE3, 0xC1, 0x3C, 0x00, 0x48, 0x85, 0xC0,
                  0x74, 0x08, 0x8A, 0x80, 0xD7, 0x03, 0x00, 0x00}},
-    // the emitter the player hears, the one GET_PLAYER_RADIO_STATION_INDEX reads (+0x1C0): the vehicle's when
-    // its radio is on (+0x3D7), otherwise one on the entity at audio global +0xF90 (the player)
+    // the emitter the player hears, the one GET_PLAYER_RADIO_STATION_INDEX reads (+0x1C0): the player's own
+    // when its radio is on (+0x3D7), otherwise the one on the entity at audio global +0xF90 (the vehicle)
     {0x4FD4560, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x89, 0xA0, 0x0F, 0x00, 0x00, 0x48, 0x8B,
                  0x96, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0x36, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x80,
                  0xB8, 0xD7, 0x03, 0x00, 0x00, 0x00, 0x75, 0x11, 0x48, 0x8B, 0x8E, 0x90, 0x0F, 0x00, 0x00}},
-    // the vehicle emitter lookup
+    // the lookup of the player's own emitter
     {0x4FD45B0, {0x4C, 0x8B, 0x05, 0x81, 0x28, 0xB8, 0x05, 0xE9, 0x64, 0x00, 0x00, 0x00}},
     // station by index: count at +0x840, pointers at +0x40
     {0x5335960, {0x39, 0x91, 0x40, 0x08, 0x00, 0x00, 0x76, 0x08, 0x89, 0xD0, 0x48, 0x8B, 0x44, 0xC1, 0x40, 0xC3}},
@@ -204,19 +205,22 @@ using LookupFn = unsigned char*(__fastcall*)(uint32_t, void*);
 using HeardFn = unsigned char*(__fastcall*)(void*);
 
 struct Radio {
-    unsigned char* vehicle;  // the vehicle's emitter, for the log
-    unsigned char* emitter;  // the one the player hears
+    unsigned char* personal;  // the player's own emitter: the radio on headphones
+    unsigned char* emitter;  // the one the wheel reads and tunes
     unsigned char* station;  // the target station's object; nullptr for "off"
 };
 
-// Finds the player vehicle's emitter and the station object for `target`.
+bool inRadioVehicle();
+
+// Finds the emitter to use, the one the player hears or on foot always the headphones' (the one heard turns into the
+// last vehicle's when the headphones' radio is off), and the station object for `target`.
 bool findRadio(int target, Radio& r) {
     unsigned char* g = audioGlobal();
     if (!g) return false;
     uint32_t handle = *reinterpret_cast<uint32_t*>(g + 0xFA0);
     void* ref = *reinterpret_cast<void**>(g + 0xFA8);
-    r.vehicle = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
-    r.emitter = reinterpret_cast<HeardFn>(g_base + 0x4FD4560)(g);
+    r.personal = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
+    r.emitter = inRadioVehicle() ? reinterpret_cast<HeardFn>(g_base + 0x4FD4560)(g) : r.personal;
     if (!r.emitter || !readable(r.emitter, 0x400)) return false;
     r.station = nullptr;
     if (target != kOff) {
@@ -258,6 +262,27 @@ Entry firstEntry(unsigned char* e, size_t countOff, size_t listOff, size_t size)
 
 bool radioOn(const Radio& r) { return r.emitter[0x3D7] != 0; }
 
+// The headphones' radio as the wheel turned it off: its on/off request then. While the request is still that one the
+// wheel may turn it on again; once the game has made another (headphones out, a vehicle entered) it may not.
+struct {
+    unsigned char* emitter;
+    uint32_t seq;
+} g_footOff{};
+
+// On foot, or in something without a radio, with the radio playing on headphones.
+bool onHeadphones() {
+    if (!g_on[kOnFoot] || !g_sitesOk || inRadioVehicle()) return false;
+    Radio r;
+    if (!findRadio(0, r)) return false;
+    if (radioOn(r)) return true;
+    if (r.emitter != g_footOff.emitter) return false;
+    const Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
+    return on.rec && *reinterpret_cast<int32_t*>(on.rec) == 2 &&
+           *reinterpret_cast<uint32_t*>(on.rec + 4) == g_footOff.seq;
+}
+
+bool wheelUsable() { return inRadioVehicle() || onHeadphones(); }
+
 // The station the player hears, or kOff.
 int heardStation() {
     Radio r;
@@ -286,7 +311,7 @@ void tuneTo(int target) {
     }
     Radio r;
     if (!findRadio(target, r)) {
-        logf("tune to %d: the vehicle's radio or that station wasn't found", target);
+        logf("tune to %d: the radio or that station wasn't found", target);
         return;
     }
     Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
@@ -314,6 +339,7 @@ void tuneTo(int target) {
         *onSeq = oldOnSeq + 1;
         *onValue = 2;
         touchOn = true;
+        if (r.emitter == r.personal) g_footOff = {r.emitter, oldOnSeq + 1};
     } else {
         if (from == kOff || oldOn != 1) {
             *onSeq = oldOnSeq + 1;
@@ -668,13 +694,13 @@ void traceTick() {
     g_watch[0] = reinterpret_cast<uint64_t>(r.emitter + 0x1C0);
     g_watch[1] = reinterpret_cast<uint64_t>(r.emitter + 0x1D0);
     g_watch[2] = reinterpret_cast<uint64_t>(r.emitter + 0x38C);
-    g_watch[3] = r.vehicle && r.vehicle != r.emitter ? reinterpret_cast<uint64_t>(r.vehicle + 0x1C0) : 0;
+    g_watch[3] = r.personal && r.personal != r.emitter ? reinterpret_cast<uint64_t>(r.personal + 0x1C0) : 0;
     ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true};
     int n = runArm(job);
     g_armed = true;
     g_armedEmitter = r.emitter;
     logf("trace: watching heard emitter %p (vehicle's %p) on %d threads; change stations with the game's radio",
-         static_cast<void*>(r.emitter), static_cast<void*>(r.vehicle), n);
+         static_cast<void*>(r.emitter), static_cast<void*>(r.personal), n);
 }
 
 
@@ -1851,7 +1877,6 @@ struct Slot {
     int logo = -1;  // texture, or -1: none, its number is shown
 };
 
-bool g_on[kSwitches];
 float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
@@ -2284,7 +2309,7 @@ public:
             closedAt_ = 0;
         WORD buttons = blocking_ ? kLB | kLeft : 0;
         // ahead of the press, so that the game never sees its first frame
-        if (usable && armed_ && inRadioVehicle()) buttons |= kLeft;
+        if (usable && armed_ && wheelUsable()) buttons |= kLeft;
         if (buttons || closedAt_) block(buttons, closedAt_ != 0);
     }
 
@@ -2336,7 +2361,7 @@ void scriptMain() {
         combo.tick(open);
         bool want = g_keyDown.load() || combo.held;
         if (!open && want) {
-            if (inRadioVehicle()) {
+            if (wheelUsable()) {
                 int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
                 if (count > 0 && count < 64) {
                     slots.clear();
@@ -2357,6 +2382,11 @@ void scriptMain() {
                     }
                     open = true;
                     opened = GetTickCount64();
+                    static bool foot = false;
+                    if (!foot && !inRadioVehicle()) {
+                        foot = true;
+                        logf("open on foot, station %d", current);
+                    }
                 }
             }
         }
@@ -2385,7 +2415,7 @@ void scriptMain() {
             slowDown(true);
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f);
-            if (!want || !inRadioVehicle()) {
+            if (!want || !wheelUsable()) {
                 g_capture = false;
                 holdCamera(false);
                 open = false;

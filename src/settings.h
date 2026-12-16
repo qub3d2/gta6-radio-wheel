@@ -35,7 +35,7 @@ const Number kNumber[kNumbers] = {
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
-    kTextOutline, kPadCombo, kFilter, kSwitches
+    kTextOutline, kPadCombo, kFilter, kOnFoot, kSwitches
 };
 struct Switch {
     const char* key;
@@ -57,4 +57,5 @@ const Switch kSwitch[kSwitches] = {
     {"TextOutline", kText, "yes", "no", true, "Text Outline", "The black outline around the text"},
     {"PadCombo", kWheel, "yes", "no", true, "Controller: LB + D-pad Left", "Hold LB, then D-pad Left, to open the wheel"},
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
+    {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
 };
