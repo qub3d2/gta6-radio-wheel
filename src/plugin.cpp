@@ -1564,14 +1564,21 @@ void songs9Tick() {
 // ---- Trace=10: read watchpoints on every copy of the song now playing (WatchText= in the ini) -----------------
 char g_watch10Text[128];
 
+std::string g_watch10Own;
+constexpr int kMaxCopies = 16;
+
+// Every copy, anywhere in a string or not: the radio list keeps its own copy of the song it shows.
 void copiesInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found, int& n) {
     __try {
         auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
         size_t len = strlen(g_watch10Text), size = mbi.RegionSize;
-        for (size_t i = 1; i + len + 1 < size && n < 4 && !g_stopWork; ++i) {
-            if (b[i - 1] != 0 || b[i] != static_cast<unsigned char>(g_watch10Text[0])) continue;
-            if (_strnicmp(reinterpret_cast<const char*>(b + i), g_watch10Text, len) == 0 && b[i + len] == 0)
-                found[n++] = b + i;
+        unsigned char c0 = static_cast<unsigned char>(g_watch10Text[0]);
+        for (size_t i = 0; i + len < size && n < kMaxCopies && !g_stopWork; ++i) {
+            if ((b[i] | 0x20) != (c0 | 0x20)) continue;
+            if (_strnicmp(reinterpret_cast<const char*>(b + i), g_watch10Text, len) != 0) continue;
+            if (b + i == reinterpret_cast<const unsigned char*>(g_watch10Own.data())) continue;
+            found[n++] = b + i;
+            i += len;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -1579,24 +1586,32 @@ void copiesInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** f
 
 DWORD WINAPI watch10Thread(LPVOID) {
     Worker worker;
-    const unsigned char* found[4] = {};
+    const unsigned char* found[kMaxCopies] = {};
     int n = 0;
-    auto p = reinterpret_cast<unsigned char*>(0x1000000000ull);
+    auto p = reinterpret_cast<unsigned char*>(0x10000ull);
     MEMORY_BASIC_INFORMATION mbi;
-    while (n < 4 && VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x2000000000ull &&
+    while (n < kMaxCopies && VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x7FF000000000ull &&
            !g_stopWork) {
         unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
+        bool ok = mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
                   !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+                  (mbi.Protect & (PAGE_READWRITE | PAGE_READONLY | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
         if (ok) copiesInRegion(mbi, found, n);
         if (next <= p) break;
         p = next;
     }
     static char names[4][160];
     uint64_t dr7 = 0;
+    for (int k = 0; k < n; ++k)
+        logf("watch10: copy %d at %p: %s", k, static_cast<const void*>(found[k]), hexAround(found[k], 32, 48).c_str());
+    // the source text in the 0x18_xxxx_xxxx block last, the others (the screen's copies) first
+    std::stable_sort(found, found + n, [](const unsigned char* a, const unsigned char* b) {
+        auto src = [](const unsigned char* x) { return (reinterpret_cast<uintptr_t>(x) >> 32) == 0x18; };
+        return !src(a) && src(b);
+    });
+    if (n > 4) n = 4;
     for (int k = 0; k < n; ++k) {
-        logf("watch10: \"%s\" copy %d at %p", g_watch10Text, k, static_cast<const void*>(found[k]));
+        logf("watch10: watching copy at %p", static_cast<const void*>(found[k]));
         snprintf(names[k], sizeof names[k], "%s #%d", g_watch10Text, k);
         g_watch[k] = reinterpret_cast<uint64_t>(found[k]) & ~3ull;
         g_watchNames[k] = names[k];
@@ -1610,7 +1625,7 @@ DWORD WINAPI watch10Thread(LPVOID) {
     ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true, dr7};
     int threads = runArm(job);
     g_armed = true;
-    logf("watch10: watching on %d threads; open the game's radio list on that station", threads);
+    logf("watch10: watching on %d threads; leave the radio list open on that station until the song changes", threads);
     return 0;
 }
 
@@ -1624,6 +1639,7 @@ void watch10Tick() {
         return;
     }
     snprintf(g_watch10Text, sizeof g_watch10Text, "%s", t.c_str());
+    g_watch10Own = t;
     if (HANDLE th = CreateThread(nullptr, 0, watch10Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
