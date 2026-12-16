@@ -1525,11 +1525,75 @@ float windowAspect() {  // width / height of the game window
     return 16.0f / 9.0f;
 }
 
+// ---- the game's own text ----------------------------------------------------------------------------------------
+// The radio list's text objects carry a table id (+0x20, the same for every label seen) and a text hash (+0x28,
+// for a station the hash GET_RADIO_STATION_NAME returns). rva 0xC3F5D0(&copy, hash, &table) finds the text
+// source under the text lock; its vtable[1](source, 0, &result) puts the string at result+0x18.
+constexpr uint64_t kTextTable = 0x000003C4DB982272ull;
+constexpr uint32_t kTurnOffText = 0x9D0E24FD;  // "Turn Off" in the radio list
+using TextSourceFn = void* (*)(uint64_t*, uint32_t, uint64_t*);
+using TextGetFn = bool (*)(void*, uint8_t, void*);
+
+bool textSiteOk() {
+    static int ok = -1;
+    if (ok < 0) {
+        static const unsigned char a[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8D, 0x35};
+        static const unsigned char b[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53};
+        ok = memcmp(g_base + 0xC3F5D0, a, sizeof a) == 0 && memcmp(g_base + 0x37580D0, b, sizeof b) == 0;
+        if (!ok) logf("text lookup code isn't the expected one; using plain station labels");
+    }
+    return ok == 1;
+}
+
+bool gameTextRaw(uint32_t hash, char* out, size_t n) {
+    __try {
+        uint64_t table = kTextTable, copy = kTextTable;
+        void* src = reinterpret_cast<TextSourceFn>(g_base + 0xC3F5D0)(&copy, hash, &table);
+        if (!src) return false;
+        alignas(16) unsigned char result[0x20] = {};
+        auto get = reinterpret_cast<TextGetFn>((*reinterpret_cast<void***>(src))[1]);
+        if (!get(src, 0, result)) return false;
+        const char* t = *reinterpret_cast<const char**>(result + 0x18);
+        if (!t) return false;
+        size_t i = 0;
+        for (; i + 1 < n && t[i]; ++i) out[i] = t[i];
+        out[i] = 0;
+        return i > 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Looked up once per hash on the script thread; "" when the game has no text for it.
+std::string gameText(uint32_t hash) {
+    static std::vector<std::pair<uint32_t, std::string>> cache;
+    for (auto& c : cache)
+        if (c.first == hash) return c.second;
+    std::string text;
+    char buf[128];
+    if (textSiteOk() && gameTextRaw(hash, buf, sizeof buf)) {
+        for (char* q = buf; *q; ++q)
+            if (static_cast<unsigned char>(*q) < 0x20) *q = ' ';
+        text = buf;
+        if (text.find('~') != std::string::npos) text.clear();  // a format string, not a label
+    }
+    logf("text %08X = \"%s\"", hash, text.c_str());
+    cache.push_back({hash, text});
+    return text;
+}
+
+std::string offLabel() {
+    std::string t = gameText(kTurnOffText);
+    return t.empty() ? "Radio off" : t;
+}
+
 std::string stationLabel(int i) {
     int key = AUDIO::GET_RADIO_STATION_NAME(i);
     char hex[16];
     snprintf(hex, sizeof hex, "0x%08X", static_cast<unsigned>(key));
     std::string name = iniGet("Names", hex, "");
+    if (!name.empty()) return name;
+    name = gameText(static_cast<uint32_t>(key));
     if (!name.empty()) return name;
     static std::vector<int> logged;
     bool seen = false;
@@ -1568,7 +1632,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, int current) {
     }
     // the picked station's name in the middle
     const Slot& s = slots[sel];
-    std::string name = s.station == kOff ? "Radio off" : s.label;
+    std::string name = s.station == kOff ? offLabel() : s.label;
     drawText(name.c_str(), cx, cy - 0.03f, 0.042f, 0xFFFFFFFF, 1);
     const char* hint = s.station == current ? "playing now" : "release to tune";
     drawText(hint, cx, cy + 0.025f, 0.022f, 0xD0D4E0D0, 1);
@@ -1596,7 +1660,7 @@ void scriptMain() {
                 int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
                 if (count > 0 && count < 64) {
                     slots.clear();
-                    slots.push_back({kOff, "Radio off"});
+                    slots.push_back({kOff, offLabel()});
                     for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i)});
                     current = heardStation();
                     sel = 0;
