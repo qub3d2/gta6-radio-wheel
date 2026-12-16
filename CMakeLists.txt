@@ -17,3 +17,8 @@ target_include_directories(RadioWheel PRIVATE "${VICEHOOK_SDK}/inc")
 target_link_libraries(RadioWheel PRIVATE "${VICEHOOK_SDK}/lib/ViceHook.lib" user32)
 target_compile_definitions(RadioWheel PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(RadioWheel PRIVATE /W4 /WX /utf-8)
+
+# The settings page in Menyoo DX12
+add_library(RadioWheelMenu SHARED menyoo/menu.cpp)
+target_compile_definitions(RadioWheelMenu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+target_compile_options(RadioWheelMenu PRIVATE /W4 /WX /utf-8)

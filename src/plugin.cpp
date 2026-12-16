@@ -2143,6 +2143,21 @@ void drawWheel(const std::vector<Slot>& slots, int sel) {
     }
 }
 
+// RadioWheel.ini was saved since the last look (by hand, or by the Menyoo page, menyoo/menu.cpp).
+bool settingsChanged() {
+    static ULONGLONG next = 0;
+    static FILETIME seen{};
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return false;
+    next = now + 300;
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!GetFileAttributesExA(iniPath().c_str(), GetFileExInfoStandard, &d)) return false;
+    const bool first = !seen.dwLowDateTime && !seen.dwHighDateTime;
+    const bool changed = CompareFileTime(&d.ftLastWriteTime, &seen) != 0;
+    seen = d.ftLastWriteTime;
+    return changed && !first;
+}
+
 void scriptMain() {
     loadLook();
     g_sitesOk = checkSites();
@@ -2156,6 +2171,14 @@ void scriptMain() {
     float px = 0, py = 0;
 
     for (;;) {
+        if (settingsChanged()) {
+            const int key = g_key;
+            loadSettings();
+            loadLook();
+            if (g_key != key) g_keyDown = false;  // the old key's release won't be seen
+            for (Slot& slot : slots)
+                if (slot.station != kOff) slot.logo = stationLogo(slot.station);
+        }
         bool want = g_keyDown.load();
         if (!open && want) {
             if (inRadioVehicle()) {
