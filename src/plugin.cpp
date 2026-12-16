@@ -874,8 +874,8 @@ bool findTableInRegion(const MEMORY_BASIC_INFORMATION& mbi, SolveState& st) {
 
 
 // Known text from the user's game (Stockyard FM, and the two songs that played on it): where it sits in memory.
-const char* const kKnownText[] = {"Stockyard", "Across That Fine Line", "Nation of Language", "One Night/All Night",
-                                  "Tame Impala"};
+const char* const kKnownText[] = {"Across That Fine Line", "One Night/All Night", "NATION OF LANGUAGE", "JUSTICE",
+                                  "Stockyard FM"};
 
 struct TextHit {
     const unsigned char* at;
@@ -889,7 +889,7 @@ bool findTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, std::vector<TextHit>*
         for (size_t i = 0; i + 32 < n; ++i) {
             for (int k = 0; k < 5; ++k) {
                 const char* t = kKnownText[k];
-                if (b[i] != static_cast<unsigned char>(t[0]) || perText[k] >= 4) continue;
+                if (b[i] != static_cast<unsigned char>(t[0]) || perText[k] >= 6) continue;
                 size_t len = strlen(t);
                 if (i + len < n && memcmp(b + i, t, len) == 0) {
                     ++perText[k];
@@ -902,8 +902,10 @@ bool findTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, std::vector<TextHit>*
     return true;
 }
 
+std::vector<TextHit> g_known;
+
 void findKnownText() {
-    std::vector<TextHit> hits;
+    std::vector<TextHit>& hits = g_known;
     int perText[5] = {};
     unsigned char* p = nullptr;
     MEMORY_BASIC_INFORMATION mbi;
@@ -971,6 +973,110 @@ DWORD WINAPI solveThread(LPVOID) {
     for (size_t i = 0; i < keys.size(); ++i)
         logf("text: station %zu key %08X = \"%s\"", i, keys[i], lookupText(keys[i]).c_str());
     return 0;
+}
+
+
+// Trace=5: the text block is far from the entries, so anchor on a known title: for each entry, suppose it is
+// that title and check the start it implies against a sample of other entries. Then find the keys of the known
+// texts and look for those keys elsewhere in memory (the track records).
+bool anchorSolve(TextTable& t, const unsigned char* anchor) {
+    uint32_t sample[16][2];
+    for (size_t k = 0; k < 16; ++k)
+        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 15), sample[k], 2)) return false;
+    const unsigned char* best = nullptr;
+    int bestScore = 0;
+    for (size_t i = 0; i < t.count; ++i) {
+        uint32_t v[2];
+        if (!readU32s(t.entries + 2 * i, v, 2)) return false;
+        const unsigned char* b = anchor - v[1];
+        int score = 0;
+        for (auto& sm : sample) {
+            if (!cleanTextAt(b + sm[1]).empty()) ++score;
+            else if (score < 3) break;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = b;
+        }
+    }
+    logf("text: anchored start %p scores %d of 16", static_cast<const void*>(best), bestScore);
+    if (bestScore < 12) return false;
+    t.base = best;
+    return true;
+}
+
+uint32_t keyForAddress(const unsigned char* at) {
+    for (size_t i = 0; i < g_text.count; ++i) {
+        uint32_t v[2];
+        if (!readU32s(g_text.entries + 2 * i, v, 2)) return 0;
+        if (g_text.base + v[1] == at) return v[0];
+    }
+    return 0;
+}
+
+DWORD WINAPI solve5Thread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<uint32_t> keys = g_scanKeys;
+    SolveState st{keys.data(), keys.size(), nullptr};
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    TextTable t;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && !t.entries) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        MEMORY_BASIC_INFORMATION part = mbi;
+        while (ok && findTableInRegion(part, st)) {
+            TextTable c;
+            if (findArray(st.found, c)) {
+                t = c;
+                break;
+            }
+            auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
+            part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
+            part.BaseAddress = const_cast<unsigned char*>(after);
+        }
+        if (next <= p) break;
+        p = next;
+    }
+    if (!t.entries) {
+        logf("text: no entry array");
+        return 0;
+    }
+    logf("text: entries %p, %zu of them", static_cast<const void*>(t.entries), t.count);
+    findKnownText();
+    for (auto& h : g_known) {
+        if (h.which != 0) continue;
+        if (anchorSolve(t, h.at)) break;
+    }
+    if (!t.base) {
+        logf("text: no start found from the anchors");
+        return 0;
+    }
+    g_text = t;
+    for (size_t i = 0; i < keys.size(); ++i)
+        logf("text: station %zu (wheel %zu) key %08X = \"%s\"", i, i + 1, keys[i], lookupText(keys[i]).c_str());
+    std::vector<uint32_t> found;
+    for (auto& h : g_known) {
+        uint32_t k = keyForAddress(h.at);
+        logf("text: \"%s\" at %p has key %08X", kKnownText[h.which], static_cast<const void*>(h.at), k);
+        if (k) found.push_back(k);
+    }
+    // where those keys are used: reuse the key scan
+    g_scanKeys = found;
+    scanThread(nullptr);
+    return 0;
+}
+
+void solve5Tick() {
+    static bool started = false;
+    if (g_traceMode != 5 || !g_sitesOk || started || !inRadioVehicle()) return;
+    started = true;
+    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+    for (int i = 0; i < count && i < 64; ++i)
+        g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
+    if (HANDLE th = CreateThread(nullptr, 0, solve5Thread, nullptr, 0, nullptr)) CloseHandle(th);
 }
 
 void dumpTracks() {
@@ -1203,6 +1309,7 @@ void scriptMain() {
         traceTick();
         scanTick();
         solveTick();
+        solve5Tick();
         WAIT(0);
     }
 }
