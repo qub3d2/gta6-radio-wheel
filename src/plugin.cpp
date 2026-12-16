@@ -742,6 +742,276 @@ void scanTick() {
     }
 }
 
+
+// ---- Trace=4: work out the text table and read the station names and track objects ----------------------------
+//
+// The scan found the name keys in sorted 8-byte entries {u32 key, u32 offset} whose neighbours share the key's low
+// byte (a table bucketed by it). This finds that entry array around a hit, then tries each place the text could
+// start near it until the offsets of several entries all lead to text, and reads the names with it. It then dumps
+// the current station's four track objects (station +0x20..+0x38, index +0x10) and looks every u32 in them up.
+
+struct TextTable {
+    const uint32_t* entries = nullptr;  // pairs
+    size_t count = 0;
+    const unsigned char* base = nullptr;
+};
+TextTable g_text;
+
+bool readU32s(const void* p, uint32_t* out, size_t n) { return safeCopy(out, p, n * 4); }
+
+// A text at p that starts after a 0 byte: printable UTF-8, 2..200 bytes, 0-terminated.
+std::string cleanTextAt(const unsigned char* p) {
+    unsigned char prev = 1;
+    if (!safeCopy(&prev, p - 1, 1) || prev != 0) return {};
+    unsigned char buf[201];
+    if (!safeCopy(buf, p, sizeof buf)) return {};
+    size_t n = 0;
+    while (n < sizeof buf && buf[n]) {
+        if (buf[n] < 0x20) return {};
+        ++n;
+    }
+    if (n < 2 || n == sizeof buf) return {};
+    return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+bool plausibleEntry(const uint32_t* e) {
+    uint32_t v[2];
+    return readU32s(e, v, 2) && v[1] < 0x4000000;
+}
+
+// Walks out from a hit while entries stay ordered by low byte, then by key.
+bool findArray(const uint32_t* hit, TextTable& t) {
+    auto lowKey = [](const uint32_t* e, uint64_t& out) {
+        uint32_t v[2];
+        if (!readU32s(e, v, 2) || v[1] >= 0x4000000) return false;
+        out = (static_cast<uint64_t>(v[0] & 0xFF) << 32) | v[0];
+        return true;
+    };
+    uint64_t cur;
+    if (!lowKey(hit, cur)) return false;
+    const uint32_t* lo = hit;
+    for (;;) {
+        uint64_t prev, mine;
+        if (!lowKey(lo - 2, prev) || !lowKey(lo, mine) || prev > mine) break;
+        lo -= 2;
+    }
+    const uint32_t* hi = hit;
+    for (;;) {
+        uint64_t mine, next;
+        if (!lowKey(hi, mine) || !lowKey(hi + 2, next) || next < mine) break;
+        hi += 2;
+    }
+    t.entries = lo;
+    t.count = static_cast<size_t>(hi - lo) / 2 + 1;
+    return t.count >= 64;
+}
+
+std::string lookupText(uint32_t key) {
+    if (!g_text.base) return {};
+    for (size_t i = 0; i < g_text.count; ++i) {
+        uint32_t v[2];
+        if (!readU32s(g_text.entries + 2 * i, v, 2)) return {};
+        if (v[0] == key) return cleanTextAt(g_text.base + v[1]);
+    }
+    return {};
+}
+
+bool solveBase(TextTable& t) {
+    const unsigned char* start = reinterpret_cast<const unsigned char*>(t.entries);
+    const unsigned char* end = start + t.count * 8;
+    // sample entries spread over the array
+    uint32_t sample[12][2];
+    for (size_t k = 0; k < 12; ++k)
+        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 11), sample[k], 2)) return false;
+    const unsigned char* best = nullptr;
+    int bestScore = 0;
+    auto tryBase = [&](const unsigned char* b) {
+        int score = 0;
+        for (auto& sm : sample)
+            if (!cleanTextAt(b + sm[1]).empty()) ++score;
+        if (score > bestScore) {
+            bestScore = score;
+            best = b;
+        }
+    };
+    for (long d = -0x10000; d <= 0x10000; d += 4) tryBase(start + d);
+    for (long d = 0; d <= 0x10000; d += 4) tryBase(end + d);
+    logf("text: entries %p, %zu of them, best text start %p (offset %lld from entries) scores %d of 12",
+         static_cast<const void*>(t.entries), t.count, static_cast<const void*>(best),
+         static_cast<long long>(best - start), bestScore);
+    if (bestScore < 9) return false;
+    t.base = best;
+    return true;
+}
+
+struct SolveState {
+    const uint32_t* keys;
+    size_t nkeys;
+    const uint32_t* found;
+};
+
+bool findTableInRegion(const MEMORY_BASIC_INFORMATION& mbi, SolveState& st) {
+    __try {
+        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize / 4;
+        for (size_t i = 2; i + 3 < n; i += 1) {
+            uint32_t v = w[i];
+            for (size_t k = 0; k < st.nkeys; ++k) {
+                if (v != st.keys[k]) continue;
+                // a bucket neighbour: same low byte two words before or after, small offsets
+                bool nb = ((w[i - 2] & 0xFF) == (v & 0xFF) || (w[i + 2] & 0xFF) == (v & 0xFF)) &&
+                          w[i + 1] < 0x4000000;
+                if (nb) {
+                    st.found = w + i;
+                    return true;
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return false;
+}
+
+
+// Known text from the user's game (Stockyard FM, and the two songs that played on it): where it sits in memory.
+const char* const kKnownText[] = {"Stockyard", "Across That Fine Line", "Nation of Language", "One Night/All Night",
+                                  "Tame Impala"};
+
+struct TextHit {
+    const unsigned char* at;
+    int which;
+};
+
+bool findTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, std::vector<TextHit>* hits, int* perText) {
+    __try {
+        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize;
+        for (size_t i = 0; i + 32 < n; ++i) {
+            for (int k = 0; k < 5; ++k) {
+                const char* t = kKnownText[k];
+                if (b[i] != static_cast<unsigned char>(t[0]) || perText[k] >= 4) continue;
+                size_t len = strlen(t);
+                if (i + len < n && memcmp(b + i, t, len) == 0) {
+                    ++perText[k];
+                    hits->push_back({b + i, k});
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return true;
+}
+
+void findKnownText() {
+    std::vector<TextHit> hits;
+    int perText[5] = {};
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery(p, &mbi, sizeof mbi)) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        if (ok) findTextInRegion(mbi, &hits, perText);
+        if (next <= p) break;
+        p = next;
+    }
+    for (auto& h : hits)
+        logf("known: \"%s\" at %p (%s): %s", kKnownText[h.which], static_cast<const void*>(h.at),
+             g_text.base ? (h.at >= g_text.base ? "after text start" : "before text start") : "no table",
+             hexAround(h.at, 48, 48).c_str());
+    if (g_text.base)
+        for (auto& h : hits)
+            if (h.at >= g_text.base) logf("known: \"%s\" offset from text start 0x%llX", kKnownText[h.which],
+                                          static_cast<unsigned long long>(h.at - g_text.base));
+}
+
+DWORD WINAPI solveThread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<uint32_t> keys = g_scanKeys;
+    SolveState st{keys.data(), keys.size(), nullptr};
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    std::vector<const uint32_t*> hits;
+    while (VirtualQuery(p, &mbi, sizeof mbi)) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
+        if (ok) {
+            MEMORY_BASIC_INFORMATION part = mbi;
+            while (findTableInRegion(part, st)) {
+                hits.push_back(st.found);
+                auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
+                part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
+                part.BaseAddress = const_cast<unsigned char*>(after);
+                if (hits.size() > 40) break;
+            }
+        }
+        if (next <= p || hits.size() > 40) break;
+        p = next;
+    }
+    logf("text: %zu bucket-shaped hits", hits.size());
+    for (const uint32_t* h : hits) {
+        TextTable t;
+        if (!findArray(h, t)) {
+            logf("text: hit %p: array too small", static_cast<const void*>(h));
+            continue;
+        }
+        if (solveBase(t)) {
+            g_text = t;
+            break;
+        }
+    }
+    findKnownText();
+    if (!g_text.base) {
+        logf("text: no table solved");
+        return 0;
+    }
+    for (size_t i = 0; i < keys.size(); ++i)
+        logf("text: station %zu key %08X = \"%s\"", i, keys[i], lookupText(keys[i]).c_str());
+    return 0;
+}
+
+void dumpTracks() {
+    Radio r;
+    if (!findRadio(0, r)) return;
+    auto st = *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0);
+    if (!st || !readable(st, 0x40)) return;
+    logf("tracks: station %d, index field %u", stationNumber(reinterpret_cast<uint64_t>(st)),
+         *reinterpret_cast<uint32_t*>(st + 0x14));
+    for (int k = 0; k < 4; ++k) {
+        auto tr = *reinterpret_cast<unsigned char**>(st + 0x20 + 8 * k);
+        logf("tracks: slot %d -> %p", k, static_cast<void*>(tr));
+        if (!tr) continue;
+        for (int off = 0; off < 0x100; off += 0x40) logf("    tr+%03X %s", off, hexAround(tr + off, 0, 0x40).c_str());
+        for (int off = 0; off < 0x100; off += 4) {
+            uint32_t v;
+            if (!safeCopy(&v, tr + off, 4) || v < 0x10000) continue;
+            std::string t = lookupText(v);
+            if (!t.empty()) logf("    tr+%03X key %08X = \"%s\"", off, v, t.c_str());
+        }
+    }
+}
+
+void solveTick() {
+    static bool started = false;
+    static DWORD tracksAt = 0;
+    if (g_traceMode != 4 || !g_sitesOk) return;
+    if (!started && inRadioVehicle()) {
+        started = true;
+        int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+        for (int i = 0; i < count && i < 64; ++i)
+            g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
+        if (HANDLE t = CreateThread(nullptr, 0, solveThread, nullptr, 0, nullptr)) CloseHandle(t);
+        tracksAt = GetTickCount() + 40000;
+    }
+    if (tracksAt && GetTickCount() > tracksAt) {
+        tracksAt = 0;
+        dumpTracks();
+    }
+}
+
 // ---- mouse capture -----------------------------------------------------------------------------------------
 
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
@@ -932,6 +1202,7 @@ void scriptMain() {
         }
         traceTick();
         scanTick();
+        solveTick();
         WAIT(0);
     }
 }
