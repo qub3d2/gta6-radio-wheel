@@ -1846,6 +1846,7 @@ float windowAspect() {  // width / height of the game window
 // for a station the hash GET_RADIO_STATION_NAME returns). rva 0xC3F5D0(&copy, hash, &table) finds the text
 // source under the text lock; its vtable[1](source, 0, &result) puts the string at result+0x18.
 constexpr uint64_t kTextTable = 0x000003C4DB982272ull;
+constexpr uint64_t kNoTable = 0xFFFFFFFF00000000ull;  // the lookup then searches all loaded tables
 constexpr uint32_t kTurnOffText = 0x9D0E24FD;  // "Turn Off" in the radio list
 using TextSourceFn = void* (*)(uint64_t*, uint32_t, uint64_t*);
 using TextGetFn = bool (*)(void*, uint8_t, void*);
@@ -1861,10 +1862,11 @@ bool textSiteOk() {
     return ok == 1;
 }
 
-bool gameTextRaw(uint32_t hash, char* out, size_t n) {
+// anyTable: search every loaded text table (song texts are in their own one) instead of the main one.
+bool gameTextRaw(uint32_t hash, char* out, size_t n, bool anyTable = false) {
     __try {
-        uint64_t table = kTextTable, copy = kTextTable;
-        void* src = reinterpret_cast<TextSourceFn>(g_base + 0xC3F5D0)(&copy, hash, &table);
+        uint64_t table = kTextTable, copy = anyTable ? kNoTable : kTextTable;
+        void* src = reinterpret_cast<TextSourceFn>(g_base + 0xC3F5D0)(&copy, hash, anyTable ? nullptr : &table);
         if (!src) return false;
         alignas(16) unsigned char result[0x20] = {};
         auto get = reinterpret_cast<TextGetFn>((*reinterpret_cast<void***>(src))[1]);
@@ -1896,6 +1898,77 @@ std::string gameText(uint32_t hash) {
     logf("text %08X = \"%s\"", hash, text.c_str());
     cache.push_back({hash, text});
     return text;
+}
+
+// ---- the song a station is playing ------------------------------------------------------------------------------
+// As the game's radio list does it (rva 0x4C0BBD0 title, 0x4C0BD00 artist): rva 0x5103000(station) is the track
+// now playing, rva 0x2462C30(track) its text number at the current play position (0 or 1: none), and the texts
+// are the hashes of "<number>S" (title) and "<number>A" (artist). Talk shows have only one of the two.
+struct Song {
+    std::string title, artist;
+};
+
+bool songSiteOk() {
+    static int ok = -1;
+    if (ok < 0) {
+        static const unsigned char a[] = {0xE9, 0x2B, 0x00, 0x00, 0x00};
+        static const unsigned char b[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC,
+                                          0x28, 0x48, 0x8D, 0xB1, 0x58, 0x01, 0x00, 0x00};
+        static const unsigned char c[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01,
+                                          0x48, 0x89, 0xCE, 0xFF, 0x90, 0x88, 0x00, 0x00, 0x00};
+        ok = memcmp(g_base + 0x5103000, a, sizeof a) == 0 && memcmp(g_base + 0x5103080, b, sizeof b) == 0 &&
+             memcmp(g_base + 0x2462C30, c, sizeof c) == 0;
+        if (!ok) logf("current song code isn't the expected one; no track info");
+    }
+    return ok == 1;
+}
+
+uint32_t songNumber(void* station) {
+    __try {
+        void* track = reinterpret_cast<void* (*)(void*)>(g_base + 0x5103000)(station);
+        return track ? reinterpret_cast<uint32_t (*)(void*)>(g_base + 0x2462C30)(track) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+uint32_t textHash(const std::string& s) {
+    uint32_t h = 0;
+    for (char ch : s) {
+        h += static_cast<unsigned char>(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    return h + (h << 15);
+}
+
+// Looked up again every quarter second, or at once for another station.
+const Song& songOn(int station) {
+    static Song song;
+    static int last = -2;
+    static uint32_t lastNumber = 0;
+    static ULONGLONG next = 0;
+    ULONGLONG now = GetTickCount64();
+    if (station == last && now < next) return song;
+    next = now + 250;
+    uint32_t number = 0;
+    Radio r;
+    if (g_sitesOk && station != kOff && songSiteOk() && textSiteOk() && findRadio(station, r) && r.station)
+        number = songNumber(r.station);
+    if (station == last && number == lastNumber) return song;
+    last = station;
+    lastNumber = number;
+    song = Song{};
+    if (number > 1) {
+        char buf[256];
+        std::string n = std::to_string(number);
+        if (gameTextRaw(textHash(n + "S"), buf, sizeof buf, true)) song.title = buf;
+        if (gameTextRaw(textHash(n + "A"), buf, sizeof buf, true)) song.artist = buf;
+    }
+    logf("song: station %d number %u \"%s\" / \"%s\"", station + 1, number, song.title.c_str(), song.artist.c_str());
+    return song;
 }
 
 std::string offLabel() {
@@ -1946,12 +2019,32 @@ void drawWheel(const std::vector<Slot>& slots, int sel, int current) {
         drawText(tag.c_str(), x, y - 0.016f, isSel ? 0.030f : 0.024f, 0xFFFFFFFF, 1);
         if (slots[i].station == current) drawRect(x - toX(0.012f), y + h / 2 + 0.006f, toX(0.024f), 0.005f, 0xFFFFFFC0);
     }
-    // the picked station's name in the middle
+    // the picked station's name in the middle, then its song and artist, shrunk to fit inside the ring
     const Slot& s = slots[sel];
-    std::string name = s.station == kOff ? offLabel() : s.label;
-    drawText(name.c_str(), cx, cy - 0.03f, 0.042f, 0xFFFFFFFF, 1);
+    auto line = [&](const std::string& t, float y, float size, uint32_t color) {
+        const float room = toX(2 * (R - selH / 2) - 0.03f);
+        float w = getTextWidth(t.c_str(), size);
+        if (w > room) {
+            float k = (std::max)(room / w, 0.5f);
+            y += size * (1 - k) / 2;
+            size *= k;
+        }
+        drawText(t.c_str(), cx, y, size, color, 1);
+    };
+    const Song none;
+    const Song& song = s.station == kOff ? none : songOn(s.station);
+    std::vector<std::string> lines;
+    if (!song.title.empty()) lines.push_back(song.title);
+    if (!song.artist.empty()) lines.push_back(song.artist);
+    float y = cy - 0.03f - 0.018f * lines.size();
+    line(s.station == kOff ? offLabel() : s.label, y, 0.042f, 0xFFFFFFFF);
+    y += 0.055f;
+    for (auto& t : lines) {
+        line(t, y, 0.028f, 0xFFFFFFE6);
+        y += 0.036f;
+    }
     const char* hint = s.station == current ? "playing now" : "release to tune";
-    drawText(hint, cx, cy + 0.025f, 0.022f, 0xD0D4E0D0, 1);
+    drawText(hint, cx, y + 0.004f, 0.020f, 0xD0D4E0B0, 1);
 }
 
 void scriptMain() {
