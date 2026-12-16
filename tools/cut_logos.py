@@ -1,10 +1,12 @@
-"""Cuts station logos out of 16:9 screenshots of the game's radio list (needs Pillow).
+"""Cuts station logos out of 16:9 screenshots of the game's radio list (needs Pillow and numpy).
 
 cut_logos.py <out folder> <screenshot>=<five stations, left to right, comma separated, - to skip> ...
-Writes <out>/<station name hash>.png with rounded corners, which the wheel draws in place of the station's number.
+Writes <out>/square/<station name hash>.png with rounded corners, and <out>/round/<hash>.png: the same logo a little
+smaller on a round badge, its edge colours carried on to the rim. The wheel draws the set LogoShape in RadioWheel.ini names.
 """
 import os
 import sys
+import numpy as np
 from PIL import Image, ImageDraw
 
 # The hash the game's GET_RADIO_STATION_NAME returns for each station.
@@ -32,18 +34,21 @@ HASH = {
     "WKTT": 0x8AA15692,
     "Worldwide": 0xACBC6409,
 }
-N = 128
+N = 160
+FIT = 0.80  # the square logo's side on the round badge
 
 
-def rounded():
+def mask(draw):
     m = Image.new("L", (N * 4, N * 4), 0)
-    ImageDraw.Draw(m).rounded_rectangle((0, 0, N * 4 - 1, N * 4 - 1), N * 4 // 9, fill=255)
+    draw(ImageDraw.Draw(m), N * 4 - 1)
     return m.resize((N, N), Image.LANCZOS)
 
 
 def main(out, shots):
-    os.makedirs(out, exist_ok=True)
-    mask = rounded()
+    square = mask(lambda d, e: d.rounded_rectangle((0, 0, e, e), e // 9, fill=255))
+    circle = mask(lambda d, e: d.ellipse((2, 2, e - 2, e - 2), fill=255))
+    for shape in ("square", "round"):
+        os.makedirs(os.path.join(out, shape), exist_ok=True)
     for shot in shots:
         path, names = shot.rsplit("=", 1)
         im = Image.open(path).convert("RGB")
@@ -52,9 +57,16 @@ def main(out, shots):
             if name == "-":
                 continue
             x, y = 686.2 + 129.25 * i, 38.2
-            tile = im.resize((N, N), Image.LANCZOS, box=(x * k, y * k, (x + 110.6) * k, (y + 110.6) * k)).convert("RGBA")
-            tile.putalpha(mask)
-            tile.save(os.path.join(out, "%08x.png" % HASH[name]))
+            cut = lambda n: im.resize((n, n), Image.LANCZOS, box=(x * k, y * k, (x + 110.6) * k, (y + 110.6) * k))
+            file = "%08x.png" % HASH[name]
+            tile = cut(N)
+            tile.putalpha(square)
+            tile.save(os.path.join(out, "square", file))
+            n = round(N * FIT / 2) * 2
+            pad = (N - n) // 2 + 2
+            badge = Image.fromarray(np.pad(np.asarray(cut(n))[2:-2, 2:-2], ((pad, pad), (pad, pad), (0, 0)), "edge"))
+            badge.putalpha(circle)
+            badge.save(os.path.join(out, "round", file))
 
 
 if __name__ == "__main__":

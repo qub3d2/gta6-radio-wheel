@@ -16,6 +16,7 @@
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
 // RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
 
+#include "ring.h"
 #include "natives.h"
 
 #include <tlhelp32.h>
@@ -108,6 +109,8 @@ void loadSettings() {
         iniSet("RadioWheel", "MouseScale", "1.0");
         iniSet("RadioWheel", "Method", "auto");
     }
+    if (iniGet("RadioWheel", "LogoShape", "").empty()) iniSet("RadioWheel", "LogoShape", "round");  // or square
+    if (iniGet("RadioWheel", "RingColor", "").empty()) iniSet("RadioWheel", "RingColor", "blue");  // a name or RRGGBB
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
@@ -1833,7 +1836,9 @@ struct Slot {
     int logo = -1;  // texture, or -1: none, its number is shown
 };
 
-int g_texDisc = -1, g_texTile = -1, g_texSel = -1;
+bool g_round = true;  // LogoShape: round or square
+uint32_t g_ringRgb = 0x2B70C2;  // RingColor
+int g_texBadge = -1, g_texRing = -1, g_texOffRing = -1, g_texOff = -1;
 
 float windowAspect() {  // width / height of the game window
     HWND w = GetForegroundWindow();
@@ -2005,84 +2010,104 @@ std::string stationLabel(int i) {
     return "Station " + std::to_string(i + 1);
 }
 
-// RadioWheel\logos\<name hash>.png (tools/cut_logos.py); the same path again costs nothing.
+int ringTexture(bool round) {
+    char file[40];
+    snprintf(file, sizeof file, "RadioWheel\\ring_%s_%06X.png", round ? "round" : "square", g_ringRgb);
+    std::string path = g_dir + file;
+    if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES && !writeRing(path, round, g_ringRgb)) return -1;
+    return createTexture(path.c_str());
+}
+
+// Read each time the wheel opens, so a change in RadioWheel.ini shows at once. The same path again costs nothing.
+void loadLook() {
+    g_round = _stricmp(iniGet("RadioWheel", "LogoShape", "round").c_str(), "square") != 0;
+    std::string dir = g_dir + "RadioWheel\\", end = g_round ? "_round.png" : "_square.png";
+    g_texBadge = createTexture((dir + "badge" + end).c_str());
+    std::string color = iniGet("RadioWheel", "RingColor", "blue");
+    static std::string wrong;
+    if (!ringColor(color, &g_ringRgb)) {
+        g_ringRgb = 0x2B70C2;
+        if (color != wrong) logf("RingColor=%s is neither a colour name nor RRGGBB; using blue", color.c_str());
+        wrong = color;
+    }
+    g_texRing = ringTexture(g_round);
+    g_texOffRing = ringTexture(true);  // the cancel sign is round in both looks
+    g_texOff = createTexture((dir + "off.png").c_str());
+}
+
+// RadioWheel\logos\<round or square>\<name hash>.png (tools/cut_logos.py)
 int stationLogo(int i) {
     char file[32];
     snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    return createTexture((g_dir + "RadioWheel\\logos\\" + file).c_str());
+    return createTexture((g_dir + "RadioWheel\\logos\\" + (g_round ? "round\\" : "square\\") + file).c_str());
 }
 
-void drawWheel(const std::vector<Slot>& slots, int sel, int current) {
+// After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
+void drawWheel(const std::vector<Slot>& slots, int sel) {
     const float aspect = windowAspect();
-    const float cy = 0.5f, cx = 0.5f;
-    const float R = 0.355f;                  // ring radius, as a fraction of window height
-    const float discH = 0.86f;               // disc diameter, fraction of height
-    const float badgeH = 0.066f, selH = 0.088f;  // 23 squares at this radius just clear each other
+    const float cx = 0.5f, cy = 0.46f;
+    // ring radius and badge sizes, as fractions of window height; 23 badges just clear each other
+    const float R = g_round ? 0.32f : 0.345f;
+    const float badgeH = g_round ? 0.078f : 0.064f, selH = g_round ? 0.090f : 0.080f;
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
 
-    if (g_texDisc >= 0) drawImage(g_texDisc, cx - toX(discH / 2), cy - discH / 2, toX(discH), discH, 1.0f);
-    else drawRect(cx - toX(discH / 2), cy - discH / 2, toX(discH), discH, 0x0A0C14C0);
+    drawRect(0, 0, 1, 1, 0x00000059);  // the scene a little darker, so the text reads in daylight
+
+    // there is no outline in the overlay's text: a dark copy on each side makes one
+    auto text = [&](const std::string& t, float x, float y, float size) {
+        const float o = 0.0013f;
+        for (int k = 0; k < 4; ++k)
+            drawText(t.c_str(), x + toX(k & 1 ? o : -o), y + (k & 2 ? o : -o), size, 0x000000B0, 1);
+        drawText(t.c_str(), x, y, size, 0xFFFFFFFF, 1);
+    };
 
     const int n = static_cast<int>(slots.size());
     auto badge = [&](int i) {
-        float a = -kPi / 2 + 2 * kPi * i / n;
+        float a = kPi / 2 + 2 * kPi * i / n;
         float x = cx + toX(R * std::cos(a)), y = cy + R * std::sin(a);
         bool isSel = i == sel;
         float h = isSel ? selH : badgeH;
-        auto square = [&](int tex, float size, uint32_t color) {
-            if (tex >= 0) drawImage(tex, x - toX(size / 2), y - size / 2, toX(size), size, 1.0f);
-            else drawRect(x - toX(size / 2), y - size / 2, toX(size), size, color);
+        auto image = [&](int tex, float size) {
+            drawImage(tex, x - toX(size / 2), y - size / 2, toX(size), size, isSel ? 1.0f : 0.8f);
         };
-        if (isSel) square(g_texSel, h + 0.007f, 0xFFFFFFFF);
-        if (slots[i].logo >= 0) {
-            square(slots[i].logo, h, 0);
+        int tex = slots[i].station == kOff ? g_texOff : slots[i].logo;
+        if (tex >= 0) {
+            image(tex, h);
         } else {
-            square(g_texTile, h, 0x282E3CF0);
-            std::string tag = slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1);
-            drawText(tag.c_str(), x, y - 0.016f, isSel ? 0.030f : 0.024f, 0xFFFFFFFF, 1);
+            if (g_texBadge >= 0) image(g_texBadge, h);
+            text(slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1), x, y - 0.016f, 0.024f);
         }
-        if (slots[i].station == current) drawRect(x - toX(0.012f), y + h / 2 + 0.006f, toX(0.024f), 0.005f, 0xFFFFFFC0);
+        int ring = slots[i].station == kOff ? g_texOffRing : g_texRing;
+        if (isSel && ring >= 0) image(ring, h + 0.010f);
+        else if (isSel) drawRect(x - toX(h / 2), y + h / 2 + 0.004f, toX(h), 0.005f, g_ringRgb << 8 | 0xFF);
     };
     for (int i = 0; i < n; ++i)
         if (i != sel) badge(i);
     badge(sel);  // larger, so over its neighbours
-    // the picked station's name in the middle, then its song and artist, shrunk to fit inside the ring
+
+    // the picked station's name, song and artist in the middle, one size, shrunk to fit inside the ring
     const Slot& s = slots[sel];
-    auto line = [&](const std::string& t, float y, float size, uint32_t color) {
-        const float room = toX(2 * (R - selH / 2) - 0.03f);
-        float w = getTextWidth(t.c_str(), size);
-        if (w > room) {
-            float k = (std::max)(room / w, 0.5f);
-            y += size * (1 - k) / 2;
-            size *= k;
-        }
-        drawText(t.c_str(), cx, y, size, color, 1);
-    };
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
-    std::vector<std::string> lines;
+    std::vector<std::string> lines{s.station == kOff ? offLabel() : s.label};
     if (!song.title.empty()) lines.push_back(song.title);
     if (!song.artist.empty()) lines.push_back(song.artist);
-    float y = cy - 0.03f - 0.018f * lines.size();
-    line(s.station == kOff ? offLabel() : s.label, y, 0.042f, 0xFFFFFFFF);
-    y += 0.055f;
+    const float size = 0.030f, step = 0.038f, room = toX(2 * (R - selH / 2) - 0.03f);
+    float y = cy - step * lines.size() / 2;
     for (auto& t : lines) {
-        line(t, y, 0.028f, 0xFFFFFFE6);
-        y += 0.036f;
+        float w = getTextWidth(t.c_str(), size);
+        float k = w > room ? (std::max)(room / w, 0.5f) : 1.0f;
+        text(t, cx, y + size * (1 - k) / 2, size * k);
+        y += step;
     }
-    const char* hint = s.station == current ? "playing now" : "release to tune";
-    drawText(hint, cx, y + 0.004f, 0.020f, 0xD0D4E0B0, 1);
 }
 
 void scriptMain() {
-    std::string assets = g_dir + "RadioWheel\\";
-    g_texDisc = createTexture((assets + "disc.png").c_str());
-    g_texTile = createTexture((assets + "tile.png").c_str());
-    g_texSel = createTexture((assets + "tile_sel.png").c_str());
+    loadLook();
     g_sitesOk = checkSites();
     logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
          g_method == 0 ? "auto" : g_method == 1 ? "none" : "list", g_sitesOk ? "matches 1.0.2.1" : "unknown",
-         g_texDisc >= 0 ? "found" : "missing");
+         g_texRing >= 0 && g_texOff >= 0 ? "found" : "missing");
 
     bool open = false;
     std::vector<Slot> slots;
@@ -2095,6 +2120,7 @@ void scriptMain() {
             if (inRadioVehicle()) {
                 int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
                 if (count > 0 && count < 64) {
+                    loadLook();
                     slots.clear();
                     slots.push_back({kOff, offLabel()});
                     for (int i = 0; i < count; ++i) slots.push_back({i, stationLabel(i), stationLogo(i)});
@@ -2130,12 +2156,12 @@ void scriptMain() {
                 len = 100;
             }
             if (len > 35) {
-                float a = std::atan2(py, px) + kPi / 2;  // 0 at the top, clockwise
+                float a = std::atan2(py, px) - kPi / 2;  // 0 at the bottom, clockwise
                 if (a < 0) a += 2 * kPi;
                 int n = static_cast<int>(slots.size());
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
-            drawWheel(slots, sel, current);
+            drawWheel(slots, sel);
             if (!want || !inRadioVehicle()) {
                 g_capture = false;
                 open = false;
