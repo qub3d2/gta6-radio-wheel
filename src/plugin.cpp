@@ -63,12 +63,11 @@ std::atomic<long> g_dx{0}, g_dy{0};
 std::atomic<bool> g_scroll{false};   // the mouse wheel is ours: it changes between Radio and On Demand
 std::atomic<bool> g_podKeys{false};  // the On Demand page is up: Space, Ctrl, Shift and the two mouse buttons are ours
 std::atomic<int> g_scrolled{0}, g_spaces{0}, g_shifts{0}, g_ctrls{0};
-std::atomic<bool> g_spaceDown{false}, g_shiftDown{false}, g_ctrlDown{false};  // held, and pressed for the wheel
 std::atomic<bool> g_button[2];  // left, right: held, and its press was kept from the game
 std::atomic<int> g_clicks[2];
 std::atomic<DWORD> g_hookThreadId{0};
 HANDLE g_hookThread;
-HHOOK g_hook;
+HHOOK g_hook, g_keyHook;
 
 // ---- log and ini -------------------------------------------------------------------------------------------
 
@@ -1873,6 +1872,44 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_hook, code, wp, lp);
 }
 
+// This process's window has the focus.
+bool gameInFront() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+// Space, Shift and Ctrl on the On Demand page, taken before Windows hands them to anyone. blockGameKey alone isn't
+// enough: vodka also notes keys from its window's WM_KEYDOWN.
+LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp) {
+    static const struct { DWORD vk; std::atomic<int>* presses; } keys[] = {
+        {VK_SPACE, &g_spaces},    {VK_LSHIFT, &g_shifts}, {VK_RSHIFT, &g_shifts},
+        {VK_LCONTROL, &g_ctrls}, {VK_RCONTROL, &g_ctrls},
+    };
+    static bool down[5], ours[5];  // held; its press was kept from the game
+    if (code == HC_ACTION) {
+        const DWORD vk = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp)->vkCode;
+        for (int i = 0; i < 5; ++i) {
+            if (keys[i].vk != vk) continue;
+            if (wp == WM_KEYUP || wp == WM_SYSKEYUP) {
+                // the game gets the release of every press it saw, and of no other, also after the wheel has closed
+                const bool keep = ours[i];
+                down[i] = ours[i] = false;
+                if (keep) return 1;
+                break;
+            }
+            const bool page = g_podKeys.load() && gameInFront();
+            if (!down[i] && page) {  // a key already held when the page comes up (the handbrake) isn't a press
+                ours[i] = true;
+                ++*keys[i].presses;
+            }
+            down[i] = true;
+            if (ours[i] || page) return 1;
+        }
+    }
+    return CallNextHookEx(g_keyHook, code, wp, lp);
+}
+
 DWORD WINAPI hookThread(LPVOID) {
     MSG msg;
     PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);  // make the queue before anyone posts to it
@@ -1880,12 +1917,15 @@ DWORD WINAPI hookThread(LPVOID) {
     // The exe as the module: given this DLL, Windows would load a second copy of it by the path that ViceHook
     // reports for its temp copy (the mods folder), and run it beside the first.
     g_hook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
+    g_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyProc, GetModuleHandleW(nullptr), 0);
+    if (!g_keyHook) logf("no keyboard hook (error %lu): Space, Shift and Ctrl won't work on the On Demand page", GetLastError());
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
     if (g_hook) UnhookWindowsHookEx(g_hook);
-    g_hook = nullptr;
+    if (g_keyHook) UnhookWindowsHookEx(g_keyHook);
+    g_hook = g_keyHook = nullptr;
     return 0;
 }
 
@@ -1917,20 +1957,6 @@ void onUnload() {
 
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL, BOOL isUpNow) {
     if (static_cast<int>(key) == g_key) g_keyDown = !isUpNow;
-    // a key already held when the page comes up (the handbrake) isn't a press
-    auto extra = [&](std::atomic<bool>& ours, bool& down, std::atomic<int>& presses) {
-        if (isUpNow) {
-            ours = false;
-        } else if (!down && g_podKeys.load()) {
-            ours = true;
-            ++presses;
-        }
-        down = !isUpNow;
-    };
-    static bool space = false, shift = false, ctrl = false;
-    if (key == VK_SPACE) extra(g_spaceDown, space, g_spaces);
-    if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) extra(g_shiftDown, shift, g_shifts);
-    if (key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL) extra(g_ctrlDown, ctrl, g_ctrls);
 }
 
 // ---- the wheel ---------------------------------------------------------------------------------------------
@@ -2730,6 +2756,8 @@ void scriptMain() {
         sel = static_cast<int>(pick);
         pods = podPage;
         g_podKeys = podPage;
+        // Space held since before: vodka thinks it held until its window hears of a release (blockGameKey does the rest)
+        if (podPage && gameInFront()) PostMessageW(GetForegroundWindow(), WM_KEYUP, VK_SPACE, static_cast<LPARAM>(0xC0390001));
         px = py = 0;
         return true;
     };
@@ -2801,6 +2829,7 @@ void scriptMain() {
                 sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
             }
             if (pods) {
+                // those held since before the page came up; keyProc keeps new presses
                 for (int vk : {VK_SPACE, VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL}) blockGameKey(vk);
                 const int show = slots[sel].show;
                 const bool next = g_spaces.exchange(0) > 0 || (combo.pressed & PadCombo::kNext);
@@ -2857,11 +2886,6 @@ void scriptMain() {
                 pods = false;
             }
         }
-        if (!open && g_spaceDown) blockGameKey(VK_SPACE);  // pressed for the wheel: the game doesn't get the rest of it
-        if (!open && g_shiftDown)
-            for (int vk : {VK_SHIFT, VK_LSHIFT, VK_RSHIFT}) blockGameKey(vk);
-        if (!open && g_ctrlDown)
-            for (int vk : {VK_CONTROL, VK_LCONTROL, VK_RCONTROL}) blockGameKey(vk);
         filterScreen(open && g_on[kFilter]);
         traceTick();
         scanTick();
