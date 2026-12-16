@@ -16,6 +16,7 @@
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, not text. The wheel shows "Station N" unless
 // RadioWheel.ini's [Names] section gives the key a name; the keys are written to RadioWheel.log.
 
+#include "gametext.h"
 #include "ring.h"
 #include "natives.h"
 
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -2042,6 +2044,42 @@ int stationLogo(int i) {
     return createTexture((g_dir + "RadioWheel\\logos\\" + (g_round ? "round\\" : "square\\") + file).c_str());
 }
 
+// One line of white text with a dark outline, its capitals centred on (x, y): in the game's font, or in the overlay's
+// own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
+void wheelText(const std::string& t, float x, float y, float size, float room) {
+    struct Line {
+        TextImage image;
+        int tex = -1;
+    };
+    static std::map<std::string, Line> lines;
+    RECT c{};
+    HWND w = GetForegroundWindow();
+    if (!w || !GetClientRect(w, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
+    const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
+    const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
+    const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + t;
+    auto it = lines.find(key);
+    if (it == lines.end()) {
+        Line l;
+        l.image = renderText(g_dir + "RadioWheel\\", t, em, most);
+        if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
+        it = lines.emplace(key, l).first;
+    }
+    const Line& l = it->second;
+    if (l.tex >= 0) {  // on whole pixels, as it was rendered
+        drawImage(l.tex, std::round(x * W - l.image.w / 2.0f) / W, std::round(y * H - l.image.h / 2.0f) / H,
+                  l.image.w / W, l.image.h / H, 1.0f);
+        return;
+    }
+    const float wide = getTextWidth(t.c_str(), size) * W / H;
+    if (wide > room) size *= (std::max)(room / wide, 0.5f);
+    y -= size * 0.67f;
+    const float o = 0.0013f;
+    for (int k = 0; k < 4; ++k)
+        drawText(t.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size, 0x000000B0, 1);
+    drawText(t.c_str(), x, y, size, 0xFFFFFFFF, 1);
+}
+
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
 void drawWheel(const std::vector<Slot>& slots, int sel) {
     const float aspect = windowAspect();
@@ -2052,14 +2090,6 @@ void drawWheel(const std::vector<Slot>& slots, int sel) {
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
 
     drawRect(0, 0, 1, 1, 0x00000059);  // the scene a little darker, so the text reads in daylight
-
-    // there is no outline in the overlay's text: a dark copy on each side makes one
-    auto text = [&](const std::string& t, float x, float y, float size) {
-        const float o = 0.0013f;
-        for (int k = 0; k < 4; ++k)
-            drawText(t.c_str(), x + toX(k & 1 ? o : -o), y + (k & 2 ? o : -o), size, 0x000000B0, 1);
-        drawText(t.c_str(), x, y, size, 0xFFFFFFFF, 1);
-    };
 
     const int n = static_cast<int>(slots.size());
     auto badge = [&](int i) {
@@ -2075,7 +2105,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel) {
             image(tex, h);
         } else {
             if (g_texBadge >= 0) image(g_texBadge, h);
-            text(slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1), x, y - 0.016f, 0.024f);
+            wheelText(slots[i].station == kOff ? "OFF" : std::to_string(slots[i].station + 1), x, y, 0.028f, h);
         }
         int ring = slots[i].station == kOff ? g_texOffRing : g_texRing;
         if (isSel && ring >= 0) image(ring, h + 0.010f);
@@ -2089,15 +2119,13 @@ void drawWheel(const std::vector<Slot>& slots, int sel) {
     const Slot& s = slots[sel];
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
-    std::vector<std::string> lines{s.station == kOff ? offLabel() : s.label};
+    std::vector<std::string> lines{upper((s.station == kOff ? offLabel() : s.label).c_str())};
     if (!song.title.empty()) lines.push_back(song.title);
     if (!song.artist.empty()) lines.push_back(song.artist);
-    const float size = 0.030f, step = 0.038f, room = toX(2 * (R - selH / 2) - 0.03f);
-    float y = cy - step * lines.size() / 2;
+    const float step = 0.037f, room = 2 * (R - selH / 2) - 0.03f;
+    float y = cy - step * (lines.size() - 1) / 2;
     for (auto& t : lines) {
-        float w = getTextWidth(t.c_str(), size);
-        float k = w > room ? (std::max)(room / w, 0.5f) : 1.0f;
-        text(t, cx, y + size * (1 - k) / 2, size * k);
+        wheelText(t, cx, y, 0.032f, room);
         y += step;
     }
 }
