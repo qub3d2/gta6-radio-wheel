@@ -1540,7 +1540,10 @@ void songs9Tick() {
     started = true;
     unsigned char* g = audioGlobal();
     uint32_t count = 0;
-    if (!g || !safeCopy(&count, g + 0x840, 4) || count > 64) return;
+    if (!g || !safeCopy(&count, g + 0x840, 4) || count > 0x100) {
+        logf("songs9: no station list (count %u)", count);
+        return;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         unsigned char* st = nullptr;
         if (!safeCopy(&st, g + 0x40 + 8 * i, 8) || !st) continue;
