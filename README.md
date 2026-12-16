@@ -110,6 +110,8 @@ python tools/grey_logos.py path/to/mods/RadioWheel/logos
 
 In game, open Menyoo and go to **Main Menu > Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
 
+To go back to the original settings, choose **Reset to Defaults** at the bottom of the Radio Wheel page in Menyoo. It resets everything, the wheel key included, and can't be undone, so copy `RadioWheel.ini` first if you want to keep your look. Then use Menyoo's Reload Plugins, so its page shows the new values. Without Menyoo, close the game and delete `RadioWheel.ini`: a new one is written the next time you play.
+
 ### Logos
 
 | Setting | Default | Values | What it does |
