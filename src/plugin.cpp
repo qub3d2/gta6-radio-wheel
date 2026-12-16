@@ -42,7 +42,7 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: the request list works
-bool g_trace = false;  // Trace=1: watchpoints plus slot log; Trace=2: slot log only
+bool g_trace = false;  // Trace=1: watchpoints plus slot log; Trace=2: slot log only; Trace=3: text scan
 int g_traceMode = 0;
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
 std::atomic<bool> g_keyDown{false};
@@ -552,7 +552,7 @@ void snapshotSlots(unsigned char* e) {
 }
 
 void traceTick() {
-    if (!g_trace || !g_sitesOk) return;
+    if ((g_traceMode != 1 && g_traceMode != 2) || !g_sitesOk) return;
     int total = g_hitCount.load();
     if (total > kMaxHits) total = kMaxHits;
     static const char* names[] = {"heard +0x1C0 current", "heard +0x1D0 requested", "heard +0x38C state",
@@ -587,6 +587,159 @@ void traceTick() {
     g_armedEmitter = r.emitter;
     logf("trace: watching heard emitter %p (vehicle's %p) on %d threads; change stations with the game's radio",
          static_cast<void*>(r.emitter), static_cast<void*>(r.vehicle), n);
+}
+
+
+// ---- Trace=3: find the game's text for the station name keys ------------------------------------------------
+//
+// GTA VI has no native that turns a text key into text, so this looks for the keys in the game's memory, on a
+// background thread, and logs what is around each hit: the bytes, and any text the nearby pointers lead to. Also
+// dumps the current station's object, twice, for the track fields. Reads only.
+
+std::vector<uint32_t> g_scanKeys;
+std::atomic<bool> g_scanStarted{false};
+
+bool safeCopy(void* dst, const void* src, size_t n) {
+    __try {
+        memcpy(dst, src, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::string textAt(uint64_t addr) {
+    if (addr < 0x10000 || addr > 0x7FFFFFFFFFFF) return {};
+    unsigned char buf[96];
+    if (!safeCopy(buf, reinterpret_cast<const void*>(addr), sizeof buf)) return {};
+    size_t n = 0;
+    while (n < sizeof buf && buf[n]) {
+        if (buf[n] < 0x20 && buf[n] != '\t') return {};
+        ++n;
+    }
+    if (n < 2 || n >= sizeof buf) return {};
+    return std::string(reinterpret_cast<const char*>(buf), n);
+}
+
+std::string hexAround(const unsigned char* a, int before, int after) {
+    std::vector<unsigned char> buf(static_cast<size_t>(before + after));
+    if (!safeCopy(buf.data(), a - before, buf.size())) return "??";
+    std::string out;
+    char b[4];
+    for (int i = 0; i < before + after; ++i) {
+        snprintf(b, sizeof b, "%02X", buf[static_cast<size_t>(i)]);
+        out += b;
+        if (i == before - 1) out += "|";
+        else if (i % 8 == 7) out += " ";
+    }
+    return out;
+}
+
+void reportHit(const unsigned char* a, uint32_t key, const MEMORY_BASIC_INFORMATION& mbi) {
+    logf("scan: key %08X at %p (region %p type %X prot %X) bytes %s", key, static_cast<const void*>(a),
+         mbi.AllocationBase, mbi.Type, mbi.Protect, hexAround(a, 32, 48).c_str());
+    for (int off = -32; off < 48; off += 4) {
+        uint64_t v = 0;
+        if (!safeCopy(&v, a + off, 8)) continue;
+        std::string t = textAt(v);
+        if (!t.empty()) logf("scan:   +%d -> %p \"%s\"", off, reinterpret_cast<void*>(v), t.c_str());
+        uint32_t rel = static_cast<uint32_t>(v);
+        if (rel && rel < 0x100000) {  // a small offset: try it from the field
+            std::string t1 = textAt(reinterpret_cast<uint64_t>(a + off) + rel);
+            if (!t1.empty()) logf("scan:   +%d rel %X from field -> \"%s\"", off, rel, t1.c_str());
+        }
+    }
+}
+
+struct ScanState {
+    const uint32_t* keys;
+    size_t nkeys;
+    int* found;
+    int total;
+    const uint64_t* bloom;
+};
+
+// Scans one region; hits go to reportHit. False if the region faulted part way.
+bool scanRegion(const MEMORY_BASIC_INFORMATION& mbi, ScanState& st) {
+    __try {
+        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
+        size_t n = mbi.RegionSize / 4;
+        for (size_t i = 0; i < n && st.total < 220; ++i) {
+            uint32_t v = w[i];
+            if (!(st.bloom[(v & 0xFFFF) >> 6] >> (v & 63) & 1)) continue;
+            for (size_t k = 0; k < st.nkeys; ++k) {
+                if (v != st.keys[k] || st.found[k] >= 6) continue;
+                ++st.found[k];
+                ++st.total;
+                reportHit(reinterpret_cast<const unsigned char*>(w + i), v, mbi);
+            }
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+DWORD WINAPI scanThread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    std::vector<uint32_t> keys = g_scanKeys;
+    keys.push_back(0x47585432);  // "2TXG"
+    keys.push_back(0x32545847);  // "GXT2"
+    std::vector<int> found(keys.size(), 0);
+    std::vector<uint64_t> bloom(1024, 0);
+    for (uint32_t k : keys) bloom[(k & 0xFFFF) >> 6] |= 1ull << (k & 63);
+    ScanState st{keys.data(), keys.size(), found.data(), 0, bloom.data()};
+    logf("scan: looking for %zu keys", keys.size());
+    DWORD t0 = GetTickCount();
+    uint64_t bytes = 0;
+    unsigned char* p = nullptr;
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery(p, &mbi, sizeof mbi) && st.total < 220) {
+        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        bool ok = mbi.State == MEM_COMMIT &&
+                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
+                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                  PAGE_EXECUTE_READWRITE)) &&
+                  mbi.AllocationBase != g_module;
+        if (ok && scanRegion(mbi, st)) bytes += mbi.RegionSize;
+        if (next <= p) break;
+        p = next;
+    }
+    logf("scan: done, %llu MB in %lu ms, %d hits", static_cast<unsigned long long>(bytes >> 20), GetTickCount() - t0,
+         st.total);
+    return 0;
+}
+
+void dumpStation(const char* when) {
+    unsigned char* g = audioGlobal();
+    Radio r;
+    if (!g || !findRadio(0, r)) return;
+    auto st = *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0);
+    if (!st || !readable(st, 0x400)) return;
+    logf("station dump %s: station %d object %p", when, stationNumber(reinterpret_cast<uint64_t>(st)),
+         static_cast<void*>(st));
+    for (int off = 0; off < 0x400; off += 0x40) logf("  st+%03X %s", off, hexAround(st + off, 0, 0x40).c_str());
+    auto set = *reinterpret_cast<unsigned char**>(st + 0x360);
+    if (set && readable(set, 0x100))
+        for (int off = 0; off < 0x100; off += 0x40) logf("  set+%03X %s", off, hexAround(set + off, 0, 0x40).c_str());
+}
+
+void scanTick() {
+    static DWORD second = 0;
+    if (g_traceMode != 3 || !g_sitesOk) return;
+    if (!g_scanStarted && inRadioVehicle()) {
+        int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+        for (int i = 0; i < count && i < 64; ++i)
+            g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
+        g_scanStarted = true;
+        dumpStation("now");
+        second = GetTickCount() + 30000;
+        if (HANDLE t = CreateThread(nullptr, 0, scanThread, nullptr, 0, nullptr)) CloseHandle(t);
+    }
+    if (second && GetTickCount() > second) {
+        second = 0;
+        dumpStation("30 s later");
+    }
 }
 
 // ---- mouse capture -----------------------------------------------------------------------------------------
@@ -778,6 +931,7 @@ void scriptMain() {
             }
         }
         traceTick();
+        scanTick();
         WAIT(0);
     }
 }
