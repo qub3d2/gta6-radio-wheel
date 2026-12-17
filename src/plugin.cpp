@@ -2172,7 +2172,8 @@ const Song& songOn(int station) {
     if (station == last && now < next) return song;
     next = now + 250;
     if (isCustom(station)) {
-        Song s = customSong();
+        // The natives answer for whatever the vehicle plays: another station's song unless it's on Custom.
+        Song s = heardStation() == station ? customSong() : Song{};
         if (station != last || s.title != song.title || s.artist != song.artist)
             logf("song: station %d (Custom) \"%s\" / \"%s\"", station + 1, s.title.c_str(), s.artist.c_str());
         last = station;
