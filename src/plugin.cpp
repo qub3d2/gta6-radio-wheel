@@ -2029,7 +2029,12 @@ bool textSiteOk() {
     if (ok < 0) {
         static const unsigned char a[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8D, 0x35};
         static const unsigned char b[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53};
-        ok = memcmp(g_base + 0xC3F5D0, a, sizeof a) == 0 && memcmp(g_base + 0x37580D0, b, sizeof b) == 0;
+        // Another mod's hook on the inner lookup (VISE's text hook, a jmp at its start) is fine: the game's own
+        // calls go through it too, and its answers (such as GTA6 Custom Radio's names) are what we want.
+        const unsigned char* inner = g_base + 0x37580D0;
+        const bool hooked = (inner[0] == 0xFF && inner[1] == 0x25) || inner[0] == 0xE9;
+        ok = memcmp(g_base + 0xC3F5D0, a, sizeof a) == 0 && (hooked || memcmp(inner, b, sizeof b) == 0);
+        if (ok && hooked) logf("text lookup is hooked by another mod (VISE?); going through its hook");
         if (!ok) logf("text lookup code isn't the expected one; using plain station labels");
     }
     return ok == 1;
