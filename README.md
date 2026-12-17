@@ -18,7 +18,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
-- **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring with its logo, song and artist.
+- **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
 - **Saved looks** to switch between, with a GTA V preset.
 - **More than 30 settings**, changed in game through [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) or in a text file. Changes show at once.
 
@@ -229,6 +229,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 | The wheel doesn't open | You need to be in a vehicle with a radio, or on foot with the radio playing on headphones. |
 | The controller combo does nothing | It needs the [patched ViceHook](#controller), and its first button (LB unless you changed `PadComboHold`) has to be held first. |
 | Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
+| The game feels wrong after using slow motion | A known problem with `GameSpeed` below 100: movement, camera or frame rate can stay off until a restart. Set it back to 100 and restart the game. |
 | Settings aren't in Menyoo | Check that `RadioWheelMenu.dll` is in `menyooStuff/plugins`, then use Menyoo's Reload Plugins. |
 
 ## To do
@@ -259,6 +260,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Compatibility and code**
 
 - [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
+- [ ] Fix slow motion (`GameSpeed` below 100) upsetting the game until a restart
 - [ ] Support other game builds
 - [ ] Test on other compatibility layers
 - [x] Remove the old `Trace` diagnostics from the plugin
