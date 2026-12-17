@@ -48,7 +48,7 @@ FULL = {
     "Emotion 98.3": "Emotion", "Flash FM": "Flash", "Gloriana Blues Radio": "Gloriana", "Honey FM": "Honey",
     "Kaleidoscope FM": "Kaleidoscope", "Leonida Jazz Radio": "LeonidaJazz", "Radio La Ola": "LaOla",
     "Radio On-U": "OnU", "Stockyard FM": "Stockyard", "Symphony FM": "Symphony", "The Wipe": "Wipe",
-    "Thrillbilly Mountain Jamboree": "Thrillbilly", "VCRR": "VCRR", "Vice City FM": "ViceCity", "V-Rock": "VRock",
+    "Thrillbilly Mud Club Radio": "Thrillbilly", "VCRR": "VCRR", "Vice City FM": "ViceCity", "V-Rock": "VRock",
     "WKTT": "WKTT", "Worldwide FM": "Worldwide",
 }
 PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
