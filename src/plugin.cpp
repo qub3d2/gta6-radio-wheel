@@ -2128,6 +2128,36 @@ std::string upper(const char* utf8) {
 }
 
 // Looked up again every quarter second, or at once for another station.
+// The Custom station of kunaiss's GTA6 Custom Radio (github.com/kunaiss/GTA-6-Custom-Radio-Station, a VISE plugin):
+// a copy of a station it appends to the wheel's list, its asset carrying joaat("VIP_RADIO_CUSTOM") (wheel_inject.cpp).
+constexpr uint32_t kCustomStation = 0xF60CF1EA;
+
+bool isCustom(int station) {
+    unsigned char* g = g_sitesOk ? audioGlobal() : nullptr;
+    if (!g || station < 0) return false;
+    const uint32_t count = (std::min)(*reinterpret_cast<uint32_t*>(g + 0x840), 0x100u);
+    if (static_cast<uint32_t>(station) >= count) return false;
+    auto st = *reinterpret_cast<unsigned char**>(g + 0x40 + 8 * static_cast<size_t>(station));
+    if (!st || !readable(st, 0x400)) return false;
+    auto def = *reinterpret_cast<unsigned char**>(st + 0x360);
+    return def && readable(def, 12) && *reinterpret_cast<uint32_t*>(def + 8) == kCustomStation;
+}
+
+// Custom has no game track. The mod answers the game's song and artist lines of the vehicle playing it (natives
+// 2698153DBC2B0B9A and 4561E0BA4D1CE9CA, rva 0x4BF3A10 / 0x4BF39B0, its song_hook.cpp) with labels of its own, and
+// their text with the playing file's title and artist (text_hook.cpp). Without a vehicle there is nothing to ask.
+Song customSong() {
+    Song s;
+    const Entity veh = PED::GET_VEHICLE_PED_IS_USING(PLAYER::PLAYER_PED_ID(), false);
+    if (veh.a == 0 && veh.b == 0) return s;
+    char buf[256];
+    const uint32_t title = static_cast<uint32_t>(vh::invoke<int>(0x2698153DBC2B0B9Aull, veh));
+    const uint32_t artist = static_cast<uint32_t>(vh::invoke<int>(0x4561E0BA4D1CE9CAull, veh));
+    if (title && gameTextRaw(title, buf, sizeof buf, true)) s.title = buf;
+    if (artist && gameTextRaw(artist, buf, sizeof buf, true)) s.artist = buf;
+    return s;
+}
+
 const Song& songOn(int station) {
     static Song song;
     static int last = -2;
@@ -2136,6 +2166,15 @@ const Song& songOn(int station) {
     ULONGLONG now = GetTickCount64();
     if (station == last && now < next) return song;
     next = now + 250;
+    if (isCustom(station)) {
+        Song s = customSong();
+        if (station != last || s.title != song.title || s.artist != song.artist)
+            logf("song: station %d (Custom) \"%s\" / \"%s\"", station + 1, s.title.c_str(), s.artist.c_str());
+        last = station;
+        lastNumber = 0;
+        song = std::move(s);
+        return song;
+    }
     uint32_t number = 0;
     Radio r;
     if (g_sitesOk && station != kOff && songSiteOk() && textSiteOk() && findRadio(station, r) && r.station)
@@ -2413,6 +2452,7 @@ std::string stationLabel(int i) {
     if (!name.empty()) return name;
     name = gameText(static_cast<uint32_t>(key));
     if (!name.empty()) return name;
+    if (isCustom(i)) return "Custom";  // the mod names it through its own text label; this is for until it does
     static std::vector<int> logged;
     bool seen = false;
     for (int k : logged) seen |= (k == key);
@@ -2481,6 +2521,7 @@ int logoFile(const std::string& file) {
     return createTexture((g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file).c_str());
 }
 std::string stationFile(int i) {
+    if (isCustom(i)) return "custom.png";
     char file[32];
     snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
     return file;
