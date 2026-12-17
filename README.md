@@ -13,6 +13,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
 - **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
+- **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
 - **In vehicles and on foot**, while you listen on headphones.
 - **Keyboard and mouse, or controller.**
@@ -54,7 +55,9 @@ The Thrillbilly and black and white screenshots were taken during development, s
 | Choose | Move the mouse | Right stick |
 | Switch to it | Let go of Z | Let go |
 | Back to the last station | Tap Z | Tap D-pad Left while holding LB |
-| Radio / On Demand | Mouse wheel | Click the right stick |
+| Favorites / Radio / On Demand | Mouse wheel | Click the right stick |
+| Add or remove a favorite | Left mouse button | Y |
+| Move a station | Hold the right mouse button and move | Hold X and move the stick |
 | Next episode | Space | Y |
 | Previous episode | Ctrl | RB |
 | Play or pause | Shift | X |
@@ -140,6 +143,16 @@ In Menyoo, **Radio Wheel > Looks** saves how the wheel looks now as *My Look 1*,
 
 Looks are files in `mods\RadioWheel\looks`. Rename them as you like, or edit them: they hold the logo, ring, text, size, position, background and filter settings, but not the keys, slow motion or podcast options. Use Reload Plugins in Menyoo to see new or renamed ones.
 
+### Stations
+
+- **Favorites:** point at a station and left click to star it. Scroll up from the radio page to see only your favorites. `OpenFavorites=yes` opens the wheel there.
+- **Order:** hold the right mouse button on a station, move it along the ring, and let go. It isn't tuned to when you close the wheel right after. Moving works on the favorites page too.
+- **Hiding:** in Menyoo, **Radio Wheel > Stations** has every station, with Favorite, Hide and moving. **Show All Hidden** brings them back.
+
+The station that's playing is always on the wheel, even when it's hidden or not a favorite, so letting go without choosing changes nothing. Stations you unlock later go where the game has them.
+
+All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You can also move its lines, or change the first word to `shown`, `favorite` or `hidden`. Delete the file, or choose **Reset Stations** in Menyoo, to start over.
+
 ### Logos
 
 | Setting | Default | Values | What it does |
@@ -150,6 +163,7 @@ Looks are files in `mods\RadioWheel\looks`. Rename them as you like, or edit the
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
 | `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
+| `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
 
@@ -191,7 +205,9 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller with a button combo |
 | `PadComboHold` | `LB` | A controller button (below) | The combo's first button, held |
 | `PadComboPress` | `Left` | A controller button | The combo's second button, pressed while the first is held. In Menyoo: **Wheel > Controller Combo** |
-| `PadPage` | `RS` | A controller button | Radio / On Demand |
+| `PadPage` | `RS` | A controller button | Radio / On Demand / Favorites |
+| `PadFavorite` | `Y` | A controller button, or `none` | Radio pages: add or remove a favorite |
+| `PadMove` | `X` | A controller button, or `none` | Radio pages: hold to move a station |
 | `PadNextEpisode` | `Y` | A controller button, or `none` | On Demand: next episode |
 | `PadPrevEpisode` | `RB` | A controller button, or `none` | On Demand: previous episode |
 | `PadPlayPause` | `X` | A controller button, or `none` | On Demand: play or pause |
@@ -204,6 +220,8 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
 | `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |
+| `EditStations` | `yes` | `yes`, `no` | Starring and moving stations on the wheel. `no`: mouse clicks go to the game |
+| `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |
 | `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
 | `ShowControls` | `yes` | `yes`, `no` | The buttons listed on the podcast page |
 | `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
@@ -215,7 +233,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `FilterStrength` | 100 | 10 to 100 | How strong the screen filter is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
-Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
+Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite` and `PadMove` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
 
 To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
 
@@ -238,7 +256,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 
 - [ ] Support all of the game's hidden radio stations
 - [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
-- [ ] Favorites, and hiding or reordering stations
+- [x] Favorites, and hiding or reordering stations
 
 **Songs and podcasts**
 
@@ -283,6 +301,7 @@ This makes `RadioWheel.asi` and `RadioWheelMenu.dll` in `build/Release`.
 |---|---|
 | `src/plugin.cpp` | The wheel, input, switching stations, podcasts |
 | `src/settings.h` | Every look setting, shared with the Menyoo page |
+| `src/stations.h` | Favorites, order and hidden stations, shared with the Menyoo page |
 | `src/ondemand.h` | The podcast episodes |
 | `src/camera.h`, `gametext.h`, `ring.h` | Holding the camera, drawing text, drawing the ring |
 | `menyoo/menu.cpp` | The Menyoo page |

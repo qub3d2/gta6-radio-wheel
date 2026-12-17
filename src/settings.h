@@ -36,7 +36,8 @@ const Number kNumber[kNumbers] = {
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
-    kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kSwitches
+    kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
+    kSwitches
 };
 struct Switch {
     const char* key;
@@ -63,6 +64,9 @@ const Switch kSwitch[kSwitches] = {
     {"ShowControls", kWheel, "yes", "no", true, "Show Podcast Controls", "The buttons listed on the podcast page"},
     {"QuickTap", kWheel, "yes", "no", true, "Quick Tap: Last Station", "Tap the wheel key to go back to the station before this one"},
     {"RememberPodcasts", kWheel, "yes", "no", true, "Remember Podcasts", "Keep your place in each episode after the game is closed"},
+    {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},
+    {"EditStations", kWheel, "yes", "no", true, "Edit on the Wheel", "Left click: favorite. Hold right click and move: reorder. Controller: Y and X"},
+    {"OpenFavorites", kWheel, "yes", "no", false, "Open on Favorites", "Show your favorites first. Scroll down for all stations"},
 };
 
 // What a saved look (mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.

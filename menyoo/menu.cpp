@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../src/settings.h"
+#include "../src/stations.h"
 
 extern "C" {
 struct MenyooPluginInfo {
@@ -43,7 +44,8 @@ const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"
 const char* const kPadKeys[][2] = {{"PadComboHold", "LB"},   {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"},
                                    {"PadPrevEpisode", "RB"}, {"PadPlayPause", "X"},     {"PadSkipBack", "B"},
                                    {"PadSkipAhead", "A"},    {"PadPage", "RS"},         {"KeyNextEpisode", "Space"},
-                                   {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"}};
+                                   {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"},
+                                   {"PadFavorite", "Y"},     {"PadMove", "X"}};
 
 std::string get(const char* key, const char* def) {
     char b[64];
@@ -152,6 +154,72 @@ void onKey(uintptr_t i) {
     g_api->notify("Radio Wheel", "Hold to open the wheel", kKeys[i]);
 }
 
+// ---- stations: mods\RadioWheel\stations.txt ----
+std::string g_stationsFile;
+StationPrefs g_listed;  // as they were when this page was made; the file is read again for every change
+
+enum StationAction { kStar, kHide, kShow, kEarlier, kLater, kFirst, kLast, kStationActions };
+const char* const kStationAction[kStationActions][2] = {
+    {"Favorite", "Star it, and put it on the favorites page"},
+    {"Hide", "Take it off the wheel. It still shows while it plays"},
+    {"Show Normally", "Not a favorite, and not hidden"},
+    {"Move Earlier", "One place back, counterclockwise"},
+    {"Move Later", "One place on, clockwise"},
+    {"Move to the Start", "Right after radio off"},
+    {"Move to the End", "Right before radio off"},
+};
+
+void onStation(uintptr_t data) {
+    const uint32_t id = g_listed[data / kStationActions].id;
+    const int what = static_cast<int>(data % kStationActions);
+    StationPrefs v = loadStations(g_stationsFile);
+    StationPref* s = findStation(v, id);
+    if (!s) return g_api->notify("Radio Wheel", "Not changed", "That station isn't in stations.txt any more. Use Reload Plugins.");
+    const std::string name = s->name;
+    std::string done;
+    if (what <= kShow) {
+        s->state = what == kStar ? kFavorite : what == kHide ? kHidden : kShown;
+        done = what == kStar ? "Favorite" : what == kHide ? "Hidden" : "Shown";
+    } else {
+        const int at = static_cast<int>(s - v.data()), n = static_cast<int>(v.size()), step = what == kEarlier || what == kFirst ? -1 : 1;
+        int to = at;
+        for (int i = at + step; i >= 0 && i < n; i += step) {
+            if (v[i].state == kHidden) continue;  // a step that can't be seen isn't one
+            to = i;
+            if (what == kEarlier || what == kLater) break;
+        }
+        if (to != at) placeStation(v, id, v[to].id, step > 0);
+        int place = 0, all = 0;
+        for (const StationPref& o : v) {
+            if (o.state == kHidden && o.id != id) continue;
+            ++all;
+            if (o.id == id) place = all;
+        }
+        done = "Place " + std::to_string(place) + " of " + std::to_string(all);
+    }
+    const bool ok = saveStations(g_stationsFile, v);
+    g_api->notify("Radio Wheel", name.c_str(), ok ? done.c_str() : "Not saved: stations.txt could not be written.");
+}
+
+void onStationsReset(uintptr_t) {
+    const bool ok = DeleteFileA(g_stationsFile.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    g_api->notify("Radio Wheel", ok ? "Stations reset" : "Not reset",
+                  ok ? "The game's order, no favorites, nothing hidden." : "stations.txt could not be deleted.");
+}
+
+void onStationsShowAll(uintptr_t) {
+    StationPrefs v = loadStations(g_stationsFile);
+    int n = 0;
+    for (StationPref& s : v)
+        if (s.state == kHidden) s.state = kShown, ++n;
+    const bool ok = !n || saveStations(g_stationsFile, v);
+    g_api->notify("Radio Wheel", ok ? "Hidden stations" : "Not saved", ok ? (std::to_string(n) + " shown again").c_str() : "stations.txt could not be written.");
+}
+
+void onStationsMissing(uintptr_t) {
+    g_api->notify("Radio Wheel", "No stations yet", "Open the wheel once, then use Reload Plugins.");
+}
+
 void onMouse(float v, uintptr_t) {
     char b[16];
     snprintf(b, sizeof b, "%.1f", v);
@@ -175,7 +243,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         api->log(2, ("Radio Wheel: no " + g_ini).c_str());
         return -2;
     }
-    if (info) *info = {2, "Radio Wheel", "1.2", "local", "Settings for the radio wheel"};
+    if (info) *info = {2, "Radio Wheel", "1.3", "local", "Settings for the radio wheel"};
 
     uint32_t menu = api->register_submenu("Radio Wheel", "Logos, ring color, text and key of the radio wheel");
     if (!menu) return -3;
@@ -196,6 +264,17 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         if (f != INVALID_HANDLE_VALUE) FindClose(f);
         for (uintptr_t i = 0; i < g_lookNames.size(); ++i)
             api->add_action(looks, g_lookNames[i].c_str(), i ? "Use this look" : "The wheel's own look", onLoadLook, i);
+    }
+    g_stationsFile = g_ini.substr(0, g_ini.size() - 4) + "\\stations.txt";
+    if (uint32_t stations = api->register_child_submenu(menu, "Stations", "Favorites, order and hidden stations")) {
+        g_listed = loadStations(g_stationsFile);
+        if (g_listed.empty()) api->add_action(stations, "Open the Wheel First", "The stations are listed here once the wheel has been open", onStationsMissing, 0);
+        for (uintptr_t i = 0; i < g_listed.size(); ++i)
+            if (uint32_t one = api->register_child_submenu(stations, g_listed[i].name.c_str(), "Favorite, hide or move this station"))
+                for (uintptr_t k = 0; k < kStationActions; ++k)
+                    api->add_action(one, kStationAction[k][0], kStationAction[k][1], onStation, i * kStationActions + k);
+        api->add_action(stations, "Show All Hidden", "Puts every hidden station back on the wheel", onStationsShowAll, 0);
+        api->add_action(stations, "Reset Stations", "The game's order, no favorites, nothing hidden. Can't be undone", onStationsReset, 0);
     }
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
                                            {"Ring", "The ring around the selected station"},
