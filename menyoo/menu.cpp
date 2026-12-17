@@ -37,6 +37,13 @@ std::string g_ini;
 
 const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
+// Controller combos: the button held, then the one pressed
+const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
+                                  {"RB", "Left"}, {"RB", "Right"}, {"Back", "Left"}, {"LS", "RS"}};
+const char* const kPadKeys[][2] = {{"PadComboHold", "LB"},   {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"},
+                                   {"PadPrevEpisode", "RB"}, {"PadPlayPause", "X"},     {"PadSkipBack", "B"},
+                                   {"PadSkipAhead", "A"},    {"PadPage", "RS"},         {"KeyNextEpisode", "Space"},
+                                   {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"}};
 
 std::string get(const char* key, const char* def) {
     char b[64];
@@ -75,7 +82,60 @@ void onReset(uintptr_t) {
     set("Font", "game");
     set("MouseScale", "1.0");
     set("Key", "Z");
+    for (auto& k : kPadKeys) set(k[0], k[1]);
     g_api->notify("Radio Wheel", "Defaults restored", "Use Reload Plugins to refresh this page.");
+}
+
+void onCombo(uintptr_t i) {
+    set("PadComboHold", kCombos[i][0]);
+    set("PadComboPress", kCombos[i][1]);
+    const std::string t = std::string("Hold ") + kCombos[i][0] + ", then press " + kCombos[i][1];
+    g_api->notify("Radio Wheel", "Controller Combo", t.c_str());
+}
+
+// ---- looks: mods\RadioWheel\looks\<name>.ini ----
+std::string g_looks;  // that folder, with a trailing backslash
+std::vector<std::string> g_lookNames;  // [0] is the defaults
+
+std::string lookGet(const std::string& file, const char* key) {
+    char b[64];
+    GetPrivateProfileStringA("Look", key, "", b, sizeof b, file.c_str());
+    return b;
+}
+
+// Every look setting, as fn(key, default).
+template <class F> void eachLookKey(F fn) {
+    for (int i = 0; i < kSwitches; ++i)
+        if (lookSwitch(i)) fn(kSwitch[i].key, kSwitch[i].def ? kSwitch[i].on : kSwitch[i].off);
+    for (int i = 0; i < kNumbers; ++i)
+        if (lookNumber(i)) fn(kNumber[i].key, std::to_string(kNumber[i].def));
+    for (int i = 0; i < 3; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
+}
+
+void onLoadLook(uintptr_t i) {
+    const std::string file = g_looks + g_lookNames[i] + ".ini";
+    eachLookKey([&](const char* key, const std::string& def) {
+        if (i == 0) return set(key, def);
+        const std::string v = lookGet(file, key);
+        set(key, v.empty() ? def : v);
+    });
+    g_api->notify("Radio Wheel", "Look", (g_lookNames[i] + ". Use Reload Plugins to refresh these pages.").c_str());
+}
+
+void onSaveLook(uintptr_t) {
+    CreateDirectoryA(g_looks.c_str(), nullptr);
+    std::string name;
+    for (int n = 1; n < 100 && name.empty(); ++n) {
+        const std::string t = "My Look " + std::to_string(n);
+        if (GetFileAttributesA((g_looks + t + ".ini").c_str()) == INVALID_FILE_ATTRIBUTES) name = t;
+    }
+    if (name.empty()) return g_api->notify("Radio Wheel", "Not saved", "There are 99 saved looks already.");
+    const std::string file = g_looks + name + ".ini";
+    bool ok = true;
+    eachLookKey([&](const char* key, const std::string& def) { ok &= WritePrivateProfileStringA("Look", key, get(key, def.c_str()).c_str(), file.c_str()) != 0; });
+    g_api->notify("Radio Wheel", ok ? "Look saved" : "Not saved",
+                  ok ? (name + ". Rename the file in mods\\RadioWheel\\looks if you like; Reload Plugins lists it.").c_str()
+                     : "The looks folder could not be written.");
 }
 
 // The game's own, some that come with Windows, and the files in RadioWheel\fonts.
@@ -119,6 +179,24 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
 
     uint32_t menu = api->register_submenu("Radio Wheel", "Logos, ring color, text and key of the radio wheel");
     if (!menu) return -3;
+    g_looks = g_ini.substr(0, g_ini.size() - 4) + "\\looks\\";  // mods\RadioWheel\looks
+    CreateDirectoryA(g_looks.c_str(), nullptr);
+    const std::string gtaV = g_looks + "GTA V.ini";
+    if (GetFileAttributesA(gtaV.c_str()) == INVALID_FILE_ATTRIBUTES)
+        for (auto& k : kGtaVLook) WritePrivateProfileStringA("Look", k[0], k[1], gtaV.c_str());
+    if (uint32_t looks = api->register_child_submenu(menu, "Looks", "Saved looks to switch between, GTA V's among them")) {
+        api->add_action(looks, "Save Current Look", "Saves how the wheel looks now as My Look 1, 2 and so on", onSaveLook, 0);
+        g_lookNames = {"Default"};
+        WIN32_FIND_DATAA d;
+        HANDLE f = FindFirstFileA((g_looks + "*.ini").c_str(), &d);
+        for (BOOL more = f != INVALID_HANDLE_VALUE; more && g_lookNames.size() < 100; more = FindNextFileA(f, &d)) {
+            std::string n = d.cFileName;
+            g_lookNames.push_back(n.substr(0, n.size() - 4));
+        }
+        if (f != INVALID_HANDLE_VALUE) FindClose(f);
+        for (uintptr_t i = 0; i < g_lookNames.size(); ++i)
+            api->add_action(looks, g_lookNames[i].c_str(), i ? "Use this look" : "The wheel's own look", onLoadLook, i);
+    }
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
                                            {"Ring", "The ring around the selected station"},
                                            {"Text", "The station, song and artist in the middle"},
@@ -162,6 +240,9 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text"))
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
+    if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Combo", "Hold the first button, then press the second"))
+        for (uintptr_t i = 0; i < sizeof kCombos / sizeof *kCombos; ++i)
+            api->add_action(combos, (std::string(kCombos[i][0]) + " + " + kCombos[i][1]).c_str(), "Use this combo", onCombo, i);
     if (uint32_t keys = api->register_child_submenu(pages[kWheel], "Wheel Key", "The key to hold to open the wheel"))
         for (uintptr_t i = 0; i < sizeof kKeys / sizeof *kKeys; ++i)
             api->add_action(keys, kKeys[i], "Hold this key to open the wheel", onKey, i);

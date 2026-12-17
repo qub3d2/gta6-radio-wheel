@@ -18,6 +18,8 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
+- **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring with its logo, song and artist.
+- **Saved looks** to switch between, with a GTA V preset.
 - **More than 30 settings**, changed in game through [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) or in a text file. Changes show at once.
 
 ## Screenshots
@@ -54,16 +56,16 @@ The Thrillbilly and black and white screenshots were taken during development, s
 | Back to the last station | Tap Z | Tap D-pad Left while holding LB |
 | Radio / On Demand | Mouse wheel | Click the right stick |
 | Next episode | Space | Y |
-| Previous episode | Ctrl | - |
+| Previous episode | Ctrl | RB |
 | Play or pause | Shift | X |
 | Skip back / ahead | Right / left mouse button | B / A |
 
-The last four rows apply to the On Demand page.
+The last five rows apply to the On Demand page. Every key and button here can be changed, see [Wheel and controls](#wheel-and-controls).
 
 ## Requirements
 
 - GTA VI, Xbox Series build 1.0.2.1. The plugin compares the game's code with that build before touching it. On another build, switching stations is off.
-- [vodka](https://github.com/skuza-oss/vodka). Developed with v0.7.5 plus some extra pull requests. Other compatibility layers are untested.
+- [vodka](https://github.com/skuza-oss/vodka). Developed with v0.7.6 plus some extra pull requests. Other compatibility layers are untested.
 - [ViceHook](https://github.com/0x000NULL/vicehook). Developed with 0.10.0.
 - Optional: [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
 - Optional: ViceHook built with [this patch](patches/vicehook-block-game-pad.patch), for the [controller](#controller).
@@ -89,7 +91,7 @@ Use it in story mode only.
 
 ### Controller
 
-The LB + D-pad Left combo has to keep those buttons from the game, which ViceHook can't do yet. Apply the patch to ViceHook's source and build it:
+The controller combo (LB, then D-pad Left, unless you choose others) has to keep those buttons from the game, which ViceHook can't do yet. Apply the patch to ViceHook's source and build it:
 
 ```
 git am path/to/vicehook-block-game-pad.patch
@@ -107,7 +109,13 @@ The scripts in `tools` need Python with `pip install pillow numpy fonttools`.
 python tools/extract_font.py path/to/mods/RadioWheel/font.ttf
 ```
 
-**Station logos:** take 16:9 screenshots of the game's own radio list, then name the five logos in each from left to right, with `-` to skip one. The names are in `HASH` in [cut_logos.py](tools/cut_logos.py).
+**Logos from pictures:** put pictures in a folder, each named after its station, like `Flash FM.png`, `flash.jpg` or `V-Rock.webp`, and `custom.png` for GTA6 Custom Radio's station. Any size works; pictures that aren't square are cut to their middle square. This makes every shape and color set at once, and lists any picture whose name it doesn't recognize:
+
+```
+python tools/image_logo.py path/to/mods/RadioWheel/logos path/to/pictures
+```
+
+**Station logos from the game:** take 16:9 screenshots of the game's own radio list, then name the five logos in each from left to right, with `-` to skip one. The names are in `HASH` in [cut_logos.py](tools/cut_logos.py).
 
 ```
 python tools/cut_logos.py path/to/mods/RadioWheel/logos shot1.png=Circoloco,Cocoteo,DirtySouth,Emotion,Flash
@@ -125,6 +133,12 @@ python tools/grey_logos.py path/to/mods/RadioWheel/logos
 In game, open Menyoo and go to **Plugins > Native Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
 
 To go back to the original settings, choose **Reset to Defaults** at the bottom of the Radio Wheel page in Menyoo. It resets everything, the wheel key included, and can't be undone, so copy `RadioWheel.ini` first if you want to keep your look. Then use Menyoo's Reload Plugins, so its page shows the new values. Without Menyoo, close the game and delete `RadioWheel.ini`: a new one is written the next time you play.
+
+### Looks
+
+In Menyoo, **Radio Wheel > Looks** saves how the wheel looks now as *My Look 1*, *My Look 2* and so on, and switches between saved looks, the wheel's own *Default* and a *GTA V* preset. The GTA V one is close to GTA V's wheel as far as these settings go: white ring, normal case, artist above the title.
+
+Looks are files in `mods\RadioWheel\looks`. Rename them as you like, or edit them: they hold the logo, ring, text, size, position, background and filter settings, but not the keys, slow motion or podcast options. Use Reload Plugins in Menyoo to see new or renamed ones.
 
 ### Logos
 
@@ -174,7 +188,18 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 |---|---|---|---|
 | `Key` | `Z` | A letter, a digit, `F1` to `F24`, `Tab`, `CapsLock`, `Alt`, `Ctrl`, `Shift`, `Mouse3` to `Mouse5` | The key to hold |
 | `MouseScale` | `1.0` | 0.05 to 20 | How far the mouse moves the selection |
-| `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller with LB, then D-pad Left |
+| `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller with a button combo |
+| `PadComboHold` | `LB` | A controller button (below) | The combo's first button, held |
+| `PadComboPress` | `Left` | A controller button | The combo's second button, pressed while the first is held. In Menyoo: **Wheel > Controller Combo** |
+| `PadPage` | `RS` | A controller button | Radio / On Demand |
+| `PadNextEpisode` | `Y` | A controller button, or `none` | On Demand: next episode |
+| `PadPrevEpisode` | `RB` | A controller button, or `none` | On Demand: previous episode |
+| `PadPlayPause` | `X` | A controller button, or `none` | On Demand: play or pause |
+| `PadSkipBack` | `B` | A controller button, or `none` | On Demand: skip back |
+| `PadSkipAhead` | `A` | A controller button, or `none` | On Demand: skip ahead |
+| `KeyNextEpisode` | `Space` | A keyboard key, as for `Key`, or `Space`, `Enter`, `Backspace`, arrows (`Up`...), `PageUp`, `PageDown`, `Home`, `End`, `Delete` | On Demand: next episode |
+| `KeyPrevEpisode` | `Ctrl` | A keyboard key | On Demand: previous episode |
+| `KeyPlayPause` | `Shift` | A keyboard key | On Demand: play or pause |
 | `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
@@ -190,6 +215,8 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `FilterStrength` | 100 | 10 to 100 | How strong the screen filter is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
+Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
+
 To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
 
 ## Troubleshooting
@@ -200,18 +227,16 @@ Look in `RadioWheel.log`, next to the plugin, first.
 |---|---|
 | Numbers in place of logos | The logos aren't included. See [Logos and the game's font](#logos-and-the-games-font). |
 | The wheel doesn't open | You need to be in a vehicle with a radio, or on foot with the radio playing on headphones. |
-| The controller combo does nothing | It needs the [patched ViceHook](#controller), and LB has to be held first. |
+| The controller combo does nothing | It needs the [patched ViceHook](#controller), and its first button (LB unless you changed `PadComboHold`) has to be held first. |
 | Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
 | Settings aren't in Menyoo | Check that `RadioWheelMenu.dll` is in `menyooStuff/plugins`, then use Menyoo's Reload Plugins. |
-
-Leave `Trace` at 0. Its other values are slow diagnostics from when the radio code was being worked out.
 
 ## To do
 
 **Stations**
 
 - [ ] Support all of the game's hidden radio stations
-- [ ] Support custom radio stations that play your own music
+- [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
 - [ ] Favorites, and hiding or reordering stations
 
 **Songs and podcasts**
@@ -222,21 +247,21 @@ Leave `Trace` at 0. Its other values are slow diagnostics from when the radio co
 **Controls**
 
 - [ ] Finish testing the controller combo and the On Demand buttons in game
-- [ ] Previous episode on the controller
-- [ ] Choose your own controller combo and On Demand keys
+- [x] Previous episode on the controller
+- [x] Choose your own controller combo and On Demand keys
 - [ ] Radio volume on the wheel
 
 **Look**
 
-- [ ] An easier way to get logos, without naming them by hand
-- [ ] Saved looks to switch between, including a GTA V preset
+- [x] An easier way to get logos, without naming them by hand
+- [x] Saved looks to switch between, including a GTA V preset
 
 **Compatibility and code**
 
 - [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
 - [ ] Support other game builds
 - [ ] Test on other compatibility layers
-- [ ] Remove the old `Trace` diagnostics from the plugin
+- [x] Remove the old `Trace` diagnostics from the plugin
 - [ ] Put the test program, which runs the plugin against a simulated game, in the repository
 
 Have an idea or found a bug? [Open an issue](../../issues).

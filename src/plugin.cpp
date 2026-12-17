@@ -54,15 +54,24 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 int g_key = 'Z';
 float g_mouseScale = 1.0f;
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: the request list works
-bool g_trace = false;  // Trace=1: watchpoints plus slot log; Trace=2: slot log only; Trace=3: text scan
-int g_traceMode = 0;
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
 std::atomic<bool> g_keyDown{false};
 std::atomic<bool> g_capture{false};
 std::atomic<long> g_dx{0}, g_dy{0};
 std::atomic<bool> g_scroll{false};   // the mouse wheel is ours: it changes between Radio and On Demand
-std::atomic<bool> g_podKeys{false};  // the On Demand page is up: Space, Ctrl, Shift and the two mouse buttons are ours
-std::atomic<int> g_scrolled{0}, g_spaces{0}, g_shifts{0}, g_ctrls{0};
+std::atomic<bool> g_podKeys{false};  // the On Demand page is up: its three keys and the two mouse buttons are ours
+std::atomic<int> g_scrolled{0};
+// The On Demand page's keys (KeyNextEpisode, KeyPrevEpisode, KeyPlayPause) and their presses
+enum PodKey { kNextKey, kPrevKey, kPlayKey, kPodKeys };
+std::atomic<int> g_podVk[kPodKeys] = {VK_SPACE, VK_CONTROL, VK_SHIFT};
+std::atomic<int> g_podPresses[kPodKeys];
+std::string g_podKeyName[kPodKeys] = {"SPACE", "CTRL", "SHIFT"};
+// The controller's buttons (XInput bits): the combo that opens the wheel, then those of the On Demand page
+struct PadKeys {
+    WORD hold = 0x0100, press = 0x0004;  // LB, then D-pad Left
+    WORD next = 0x8000, prev = 0x0200, play = 0x4000, back = 0x2000, ahead = 0x1000, page = 0x0080;  // Y RB X B A RS
+    std::string name[8] = {"LB", "Left", "Y", "RB", "X", "B", "A", "RS"};
+} g_pad;
 std::atomic<bool> g_button[2];  // left, right: held, and its press was kept from the game
 std::atomic<int> g_clicks[2];
 std::atomic<DWORD> g_hookThreadId{0};
@@ -110,12 +119,76 @@ int keyFromName(const std::string& s) {
     }
     struct { const char* name; int vk; } named[] = {
         {"Tab", VK_TAB}, {"CapsLock", VK_CAPITAL}, {"Alt", VK_MENU}, {"Ctrl", VK_CONTROL}, {"Shift", VK_SHIFT},
-        {"Mouse3", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2},
+        {"Mouse3", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1}, {"Mouse5", VK_XBUTTON2}, {"Space", VK_SPACE},
+        {"Enter", VK_RETURN}, {"Backspace", VK_BACK}, {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT},
+        {"Right", VK_RIGHT}, {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT}, {"Home", VK_HOME}, {"End", VK_END},
+        {"Delete", VK_DELETE},
     };
     for (auto& n : named)
         if (_stricmp(s.c_str(), n.name) == 0) return n.vk;
     if (s.rfind("0x", 0) == 0) return static_cast<int>(strtol(s.c_str(), nullptr, 16));
     return 0;
+}
+
+// A controller button by name (XInput bits), 0 for none or an unknown name.
+WORD padFromName(const std::string& s) {
+    static const struct { const char* name; WORD bit; } names[] = {
+        {"A", 0x1000}, {"B", 0x2000}, {"X", 0x4000}, {"Y", 0x8000}, {"LB", 0x0100}, {"RB", 0x0200}, {"LS", 0x0040},
+        {"RS", 0x0080}, {"Back", 0x0020}, {"View", 0x0020}, {"Start", 0x0010}, {"Menu", 0x0010}, {"Up", 0x0001},
+        {"Down", 0x0002}, {"Left", 0x0004}, {"Right", 0x0008},
+    };
+    for (auto& n : names)
+        if (_stricmp(s.c_str(), n.name) == 0) return n.bit;
+    return 0;
+}
+
+// The controller and On Demand keys. Unknown names, and buttons used twice, keep the defaults.
+void loadKeys() {
+    static const char* const padKeys[8][2] = {{"PadComboHold", "LB"},   {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"},
+                                              {"PadPrevEpisode", "RB"}, {"PadPlayPause", "X"},     {"PadSkipBack", "B"},
+                                              {"PadSkipAhead", "A"},    {"PadPage", "RS"}};
+    PadKeys pad;
+    WORD* bits[8] = {&pad.hold, &pad.press, &pad.next, &pad.prev, &pad.play, &pad.back, &pad.ahead, &pad.page};
+    WORD used = 0;
+    bool ok = true;
+    for (int i = 0; i < 8; ++i) {
+        std::string v = iniGet("RadioWheel", padKeys[i][0], "");
+        if (v.empty()) iniSet("RadioWheel", padKeys[i][0], (v = padKeys[i][1]).c_str());
+        const bool none = _stricmp(v.c_str(), "none") == 0 && i >= 2 && i != 7;  // an On Demand button can be left out
+        const WORD b = none ? 0 : padFromName(v);
+        if (!none && (!b || (used & b))) {
+            logf("%s=%s: %s; the controller keeps its default buttons", padKeys[i][0], v.c_str(),
+                 b ? "that button is used twice" : "not a button (A, B, X, Y, LB, RB, LS, RS, Back, Start, Up, Down, Left, Right)");
+            ok = false;
+        }
+        used |= b;
+        *bits[i] = b;
+        pad.name[i] = none ? "" : v;
+    }
+    g_pad = ok ? pad : PadKeys{};
+    static const char* const podKeys[kPodKeys][2] = {{"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"}};
+    int vk[kPodKeys];
+    ok = true;
+    for (int i = 0; i < kPodKeys; ++i) {
+        std::string v = iniGet("RadioWheel", podKeys[i][0], "");
+        if (v.empty()) iniSet("RadioWheel", podKeys[i][0], (v = podKeys[i][1]).c_str());
+        vk[i] = keyFromName(v);
+        bool twice = false;
+        for (int k = 0; k < i; ++k) twice |= vk[k] == vk[i];
+        if (vk[i] < 8 || twice || vk[i] == g_key) {  // the hook that keeps them from the game only sees the keyboard
+            logf("%s=%s: %s; the On Demand page keeps Space, Ctrl and Shift", podKeys[i][0], v.c_str(),
+                 vk[i] < 8 ? "not a keyboard key" : "that key is used twice");
+            ok = false;
+        }
+        g_podKeyName[i] = v;
+        for (char& c : g_podKeyName[i]) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    }
+    static const int defVk[kPodKeys] = {VK_SPACE, VK_CONTROL, VK_SHIFT};
+    static const char* const defName[kPodKeys] = {"SPACE", "CTRL", "SHIFT"};
+    for (int i = 0; i < kPodKeys; ++i) {
+        g_podVk[i] = ok ? vk[i] : defVk[i];
+        if (!ok) g_podKeyName[i] = defName[i];
+    }
 }
 
 void loadSettings() {
@@ -136,12 +209,11 @@ void loadSettings() {
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
     if (!(g_mouseScale > 0.05f && g_mouseScale < 20.0f)) g_mouseScale = 1.0f;
+    loadKeys();
     std::string m = iniGet("RadioWheel", "Method", "auto");
     g_method = 0;
     if (_stricmp(m.c_str(), "none") == 0) g_method = 1;
     if (_stricmp(m.c_str(), "list") == 0) g_method = 2;
-    g_traceMode = atoi(iniGet("RadioWheel", "Trace", "0").c_str());
-    g_trace = g_traceMode != 0;
 }
 
 // ---- the player vehicle's radio emitter ---------------------------------------------------------------------
@@ -446,1431 +518,6 @@ void tuneTo(int target) {
     }
 }
 
-// ---- trace mode: hardware watchpoints on the heard emitter --------------------------------------------------
-//
-// With Trace=1 the debug registers of every game thread watch four fields while you're in a radio vehicle:
-//   DR0 heard emitter +0x1C0 (current station)   DR1 heard emitter +0x1D0 (requested)
-//   DR2 heard emitter +0x38C (retune state)       DR3 vehicle emitter +0x1C0
-// A write traps after it lands; the handler notes the code address, the value and the game-code return
-// addresses on the stack, and the script loop writes each distinct one to RadioWheel.log. Nothing is changed.
-
-struct Hit {
-    int which;
-    uint64_t rip, value;
-    uint64_t ret[6];
-    std::atomic<int> count;
-};
-constexpr int kMaxHits = 96;
-Hit g_hits[kMaxHits];
-std::atomic<int> g_hitCount{0};
-int g_hitsLogged = 0;
-std::atomic<int> g_inHandler{0};
-uintptr_t g_imgLo, g_imgHi;
-uint64_t g_watch[4];
-PVOID g_veh;
-bool g_armed;
-unsigned char* g_armedEmitter;
-DWORD g_nextArmCheck;
-
-bool inImage(uint64_t a) { return a >= g_imgLo && a < g_imgHi; }
-
-bool safeCopy(void* dst, const void* src, size_t n) {
-    __try {
-        memcpy(dst, src, n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-// Game-code return addresses among the stack's first 96 slots; stops quietly at the end of the stack.
-void scanStack(uint64_t rsp, uint64_t* rets) {
-    int n = 0;
-    __try {
-        auto sp = reinterpret_cast<const uint64_t*>(rsp);
-        for (int i = 0; i < 96 && n < 6; ++i) {
-            uint64_t v = sp[i];
-            if (inImage(v)) rets[n++] = v - g_imgLo;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
-
-uint64_t readWatched(int which) {
-    __try {
-        return which == 2 ? *reinterpret_cast<const uint32_t*>(g_watch[2])
-                          : *reinterpret_cast<const uint64_t*>(g_watch[which]);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return ~0ull;
-    }
-}
-
-// Trace=8: an execute breakpoint at rva 0xC3F4E1, in the text object's resolve (rva 0xC3F3E0) where the
-// text is found: rsi = the text object (key64 at +0x20, dictionary at +0x28), rdi = the text or null.
-struct TextRec {
-    uint64_t key;
-    uint32_t dict;
-    uint8_t flags;
-    uint64_t rets[6];
-    char text[112];
-    std::atomic<bool> ready;
-};
-constexpr int kMaxTextRecs = 1500;
-TextRec g_textRecs[kMaxTextRecs];
-std::atomic<int> g_textRecCount{0};
-int g_textRecsLogged = 0;
-uint64_t g_execRva = 0;
-
-// At rva 0xC3F4E1 both the looked-up texts and the literal ones (text object +0x2f bit 0) arrive in rdi.
-void recordText(const CONTEXT* c) {
-    char text[112] = {};
-    if (!c->Rdi || !safeCopy(text, reinterpret_cast<const void*>(c->Rdi), sizeof text - 1)) return;
-    text[sizeof text - 1] = 0;
-    for (char* q = text; *q; ++q)
-        if (static_cast<unsigned char>(*q) < 0x20) *q = ' ';
-    if (!text[0]) return;
-    int n = g_textRecCount.load();
-    if (n > kMaxTextRecs) n = kMaxTextRecs;
-    for (int i = 0; i < n; ++i)
-        if (strcmp(g_textRecs[i].text, text) == 0) return;
-    int i = g_textRecCount.fetch_add(1);
-    if (i >= kMaxTextRecs) return;
-    TextRec& r = g_textRecs[i];
-    r.key = 0;
-    r.dict = 0;
-    r.flags = 0;
-    safeCopy(&r.key, reinterpret_cast<const void*>(c->Rsi + 0x20), 8);
-    safeCopy(&r.dict, reinterpret_cast<const void*>(c->Rsi + 0x28), 4);
-    safeCopy(&r.flags, reinterpret_cast<const void*>(c->Rsi + 0x2F), 1);
-    scanStack(c->Rsp, r.rets);
-    memcpy(r.text, text, sizeof text);
-    r.ready = true;
-}
-
-LONG CALLBACK watchHandler(EXCEPTION_POINTERS* ep) {
-    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
-    CONTEXT* c = ep->ContextRecord;
-    DWORD64 dr6 = c->Dr6;
-    if (!(dr6 & 0xF) || !(c->Dr7 & 0x55)) return EXCEPTION_CONTINUE_SEARCH;
-    if (g_execRva && (dr6 & 1) && c->Rip == g_imgLo + g_execRva) {
-        g_inHandler.fetch_add(1);
-        recordText(c);
-        c->Dr6 = 0;
-        c->EFlags |= 0x10000;  // resume flag: run the instruction without trapping again
-        g_inHandler.fetch_sub(1);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-    g_inHandler.fetch_add(1);
-    int which = (dr6 & 1) ? 0 : (dr6 & 2) ? 1 : (dr6 & 4) ? 2 : 3;
-    uint64_t rets[6] = {};
-    scanStack(c->Rsp, rets);
-    uint64_t rip = c->Rip - g_imgLo;
-    bool found = false;
-    int total = g_hitCount.load();
-    for (int i = 0; i < total && i < kMaxHits; ++i) {
-        Hit& h = g_hits[i];
-        if (h.which == which && h.rip == rip && h.ret[0] == rets[0] && h.ret[1] == rets[1]) {
-            h.count.fetch_add(1);
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
-        int i = g_hitCount.fetch_add(1);
-        if (i < kMaxHits) {
-            Hit& h = g_hits[i];
-            h.which = which;
-            h.rip = rip;
-            h.value = readWatched(which);
-            memcpy(h.ret, rets, sizeof rets);
-            h.count = 1;
-        }
-    }
-    c->Dr6 = 0;
-    g_inHandler.fetch_sub(1);
-    return EXCEPTION_CONTINUE_EXECUTION;
-}
-
-struct ArmJob {
-    uint64_t addr[4];
-    bool on;
-    uint64_t dr7 = 0;  // 0: the write watch of Trace=1
-};
-
-const char* g_watchNames[4] = {"heard +0x1C0 current", "heard +0x1D0 requested", "heard +0x38C state",
-                               "vehicle +0x1C0 current"};
-
-// Background workers check g_stopWork and are waited for before the plugin unloads.
-std::atomic<bool> g_stopWork{false};
-std::atomic<int> g_workers{0};
-struct Worker {
-    Worker() { g_workers.fetch_add(1); }
-    ~Worker() { g_workers.fetch_sub(1); }
-};
-
-DWORD WINAPI armThread(LPVOID param) {
-    auto job = static_cast<ArmJob*>(param);
-    DWORD64 dr7 = 0;
-    if (job->on && job->dr7) {
-        dr7 = job->dr7;
-    } else if (job->on) {
-        dr7 = 1 | (1ull << 16) | (2ull << 18)      // DR0: write, 8 bytes
-            | 4 | (1ull << 20) | (2ull << 22)      // DR1: write, 8 bytes
-            | 16 | (1ull << 24) | (3ull << 26)     // DR2: write, 4 bytes
-            | (job->addr[3] ? 64 | (1ull << 28) | (2ull << 30) : 0);  // DR3: write, 8 bytes
-    }
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
-    THREADENTRY32 te{sizeof te};
-    DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
-    int done = 0;
-    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
-        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
-        HANDLE t = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
-        if (!t) continue;
-        if (SuspendThread(t) != static_cast<DWORD>(-1)) {
-            CONTEXT c{};
-            c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-            if (GetThreadContext(t, &c)) {
-                c.Dr0 = job->on ? job->addr[0] : 0;
-                c.Dr1 = job->on ? job->addr[1] : 0;
-                c.Dr2 = job->on ? job->addr[2] : 0;
-                c.Dr3 = job->on ? job->addr[3] : 0;
-                c.Dr7 = dr7;
-                c.Dr6 = 0;
-                if (SetThreadContext(t, &c)) ++done;
-            }
-            ResumeThread(t);
-        }
-        CloseHandle(t);
-    }
-    CloseHandle(snap);
-    return static_cast<DWORD>(done);
-}
-
-int runArm(ArmJob& job) {
-    HANDLE t = CreateThread(nullptr, 0, armThread, &job, 0, nullptr);
-    if (!t) return 0;
-    WaitForSingleObject(t, 10000);
-    DWORD n = 0;
-    GetExitCodeThread(t, &n);
-    CloseHandle(t);
-    return static_cast<int>(n);
-}
-
-void ensureVeh() {
-    if (g_veh) return;
-    auto base = static_cast<unsigned char*>(getGameBase());
-    auto nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
-    g_imgLo = reinterpret_cast<uintptr_t>(base);
-    g_imgHi = g_imgLo + nt->OptionalHeader.SizeOfImage;
-    g_veh = AddVectoredExceptionHandler(1, watchHandler);
-}
-
-void traceStop() {
-    if (!g_armed && !g_veh) return;
-    ArmJob job{{0, 0, 0, 0}, false};
-    runArm(job);
-    g_armed = false;
-    for (int i = 0; i < 200 && g_inHandler.load(); ++i) Sleep(5);
-    if (g_veh) {
-        RemoveVectoredExceptionHandler(g_veh);
-        g_veh = nullptr;
-    }
-}
-
-
-// Station request slots the emitter's resolver (rva 0x5259E40) picks from each update: 0x18-byte records
-// {station object, u32 sequence, ..., int priority at +0x10}. A list at +0x298 (count +0x294) and slots at
-// +0x428, +0x4F0 and +0x580; the result lands in +0x1D0.
-struct Req {
-    uint64_t station;
-    uint32_t seq, x;
-    int32_t prio;
-    uint32_t tail;
-};
-
-int stationNumber(uint64_t station) {
-    unsigned char* g = audioGlobal();
-    if (!g || !station) return -1;
-    uint32_t count = *reinterpret_cast<uint32_t*>(g + 0x840);
-    for (uint32_t i = 0; i < count && i < 0x100; ++i)
-        if (*reinterpret_cast<uint64_t*>(g + 0x40 + 8 * static_cast<size_t>(i)) == station) return static_cast<int>(i);
-    return -2;
-}
-
-std::string reqText(const Req& r) {
-    char buf[160];
-    snprintf(buf, sizeof buf, "st %d (%llX) seq %u x %u prio %d tail %08X", stationNumber(r.station),
-             static_cast<unsigned long long>(r.station), r.seq, r.x, r.prio, r.tail);
-    return buf;
-}
-
-void snapshotSlots(unsigned char* e) {
-    static std::string last;
-    if (!readable(e, 0x600)) return;
-    Req res, a, b, c, l0{};
-    memcpy(&res, e + 0x1D0, sizeof res);
-    memcpy(&a, e + 0x428, sizeof a);
-    memcpy(&b, e + 0x4F0, sizeof b);
-    memcpy(&c, e + 0x580, sizeof c);
-    uint32_t n = *reinterpret_cast<uint32_t*>(e + 0x294);
-    auto list = *reinterpret_cast<unsigned char**>(e + 0x298);
-    std::string listText = "none";
-    if (n && list && readable(list, sizeof(Req) * (n < 4 ? n : 4))) {
-        listText.clear();
-        for (uint32_t i = 0; i < n && i < 4; ++i) {
-            memcpy(&l0, list + sizeof(Req) * i, sizeof l0);
-            listText += "[" + reqText(l0) + "] ";
-        }
-    }
-    std::string now = "resolved [" + reqText(res) + "] | +0x428 [" + reqText(a) + "] | +0x4F0 [" + reqText(b) +
-                      "] | +0x580 [" + reqText(c) + "] | list n=" + std::to_string(n) + " " + listText +
-                      "| current st " + std::to_string(stationNumber(*reinterpret_cast<uint64_t*>(e + 0x1C0)));
-    char more[160];
-    snprintf(more, sizeof more, " | emitter %p on %d onreq %d state %d | index %d", static_cast<void*>(e), e[0x3D7],
-             *reinterpret_cast<int32_t*>(e + 0x200), *reinterpret_cast<int32_t*>(e + 0x38C), stationIndex());
-    now += more;
-    if (now != last) {
-        last = now;
-        logf("slots: %s", now.c_str());
-    }
-}
-
-void traceTick() {
-    if ((g_traceMode != 1 && g_traceMode != 2 && g_traceMode != 7 && g_traceMode != 10) || !g_sitesOk) return;
-    int total = g_hitCount.load();
-    if (total > kMaxHits) total = kMaxHits;
-    for (; g_hitsLogged < total; ++g_hitsLogged) {
-        Hit& h = g_hits[g_hitsLogged];
-        logf("trace %s = 0x%llX by rva 0x%llX; stack rvas 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
-             g_watchNames[h.which], h.value, h.rip, h.ret[0], h.ret[1], h.ret[2], h.ret[3], h.ret[4], h.ret[5]);
-    }
-    if (g_traceMode == 7 || g_traceMode == 10) return;
-    DWORD now = GetTickCount();
-    if (now < g_nextArmCheck) return;
-    g_nextArmCheck = now + 100;
-    if (!inRadioVehicle()) return;
-    Radio r;
-    if (!findRadio(0, r)) return;
-    snapshotSlots(r.emitter);
-    if (g_traceMode != 1 || r.emitter == g_armedEmitter) return;
-    ensureVeh();
-    g_watch[0] = reinterpret_cast<uint64_t>(r.emitter + 0x1C0);
-    g_watch[1] = reinterpret_cast<uint64_t>(r.emitter + 0x1D0);
-    g_watch[2] = reinterpret_cast<uint64_t>(r.emitter + 0x38C);
-    g_watch[3] = r.personal && r.personal != r.emitter ? reinterpret_cast<uint64_t>(r.personal + 0x1C0) : 0;
-    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true};
-    int n = runArm(job);
-    g_armed = true;
-    g_armedEmitter = r.emitter;
-    logf("trace: watching heard emitter %p (vehicle's %p) on %d threads; change stations with the game's radio",
-         static_cast<void*>(r.emitter), static_cast<void*>(r.personal), n);
-}
-
-
-// ---- Trace=3: find the game's text for the station name keys ------------------------------------------------
-//
-// GTA VI has no native that turns a text key into text, so this looks for the keys in the game's memory, on a
-// background thread, and logs what is around each hit: the bytes, and any text the nearby pointers lead to. Also
-// dumps the current station's object, twice, for the track fields. Reads only.
-
-std::vector<uint32_t> g_scanKeys;
-std::atomic<bool> g_scanStarted{false};
-
-
-std::string textAt(uint64_t addr) {
-    if (addr < 0x10000 || addr > 0x7FFFFFFFFFFF) return {};
-    unsigned char buf[96];
-    if (!safeCopy(buf, reinterpret_cast<const void*>(addr), sizeof buf)) return {};
-    size_t n = 0;
-    while (n < sizeof buf && buf[n]) {
-        if (buf[n] < 0x20 && buf[n] != '\t') return {};
-        ++n;
-    }
-    if (n < 2 || n >= sizeof buf) return {};
-    return std::string(reinterpret_cast<const char*>(buf), n);
-}
-
-std::string hexAround(const unsigned char* a, int before, int after) {
-    std::vector<unsigned char> buf(static_cast<size_t>(before + after));
-    if (!safeCopy(buf.data(), a - before, buf.size())) return "??";
-    std::string out;
-    char b[4];
-    for (int i = 0; i < before + after; ++i) {
-        snprintf(b, sizeof b, "%02X", buf[static_cast<size_t>(i)]);
-        out += b;
-        if (i == before - 1) out += "|";
-        else if (i % 8 == 7) out += " ";
-    }
-    return out;
-}
-
-void reportHit(const unsigned char* a, uint32_t key, const MEMORY_BASIC_INFORMATION& mbi) {
-    logf("scan: key %08X at %p (region %p type %X prot %X) bytes %s", key, static_cast<const void*>(a),
-         mbi.AllocationBase, mbi.Type, mbi.Protect, hexAround(a, 32, 48).c_str());
-    for (int off = -32; off < 48; off += 4) {
-        uint64_t v = 0;
-        if (!safeCopy(&v, a + off, 8)) continue;
-        std::string t = textAt(v);
-        if (!t.empty()) logf("scan:   +%d -> %p \"%s\"", off, reinterpret_cast<void*>(v), t.c_str());
-        uint32_t rel = static_cast<uint32_t>(v);
-        if (rel && rel < 0x100000) {  // a small offset: try it from the field
-            std::string t1 = textAt(reinterpret_cast<uint64_t>(a + off) + rel);
-            if (!t1.empty()) logf("scan:   +%d rel %X from field -> \"%s\"", off, rel, t1.c_str());
-        }
-    }
-}
-
-struct ScanState {
-    const uint32_t* keys;
-    size_t nkeys;
-    int* found;
-    int total;
-    const uint64_t* bloom;
-};
-
-// Scans one region; hits go to reportHit. False if the region faulted part way.
-bool scanRegion(const MEMORY_BASIC_INFORMATION& mbi, ScanState& st) {
-    __try {
-        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize / 4;
-        for (size_t i = 0; i < n && st.total < 220 && !g_stopWork; ++i) {
-            uint32_t v = w[i];
-            if (!(st.bloom[(v & 0xFFFF) >> 6] >> (v & 63) & 1)) continue;
-            for (size_t k = 0; k < st.nkeys; ++k) {
-                if (v != st.keys[k] || st.found[k] >= 6) continue;
-                ++st.found[k];
-                ++st.total;
-                reportHit(reinterpret_cast<const unsigned char*>(w + i), v, mbi);
-            }
-        }
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-DWORD WINAPI scanThread(LPVOID) {
-    Worker worker;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::vector<uint32_t> keys = g_scanKeys;
-    keys.push_back(0x47585432);  // "2TXG"
-    keys.push_back(0x32545847);  // "GXT2"
-    std::vector<int> found(keys.size(), 0);
-    std::vector<uint64_t> bloom(1024, 0);
-    for (uint32_t k : keys) bloom[(k & 0xFFFF) >> 6] |= 1ull << (k & 63);
-    ScanState st{keys.data(), keys.size(), found.data(), 0, bloom.data()};
-    logf("scan: looking for %zu keys", keys.size());
-    DWORD t0 = GetTickCount();
-    uint64_t bytes = 0;
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && st.total < 220 && !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
-                                  PAGE_EXECUTE_READWRITE)) &&
-                  mbi.AllocationBase != g_module;
-        if (ok && scanRegion(mbi, st)) bytes += mbi.RegionSize;
-        if (next <= p) break;
-        p = next;
-    }
-    logf("scan: done, %llu MB in %lu ms, %d hits", static_cast<unsigned long long>(bytes >> 20), GetTickCount() - t0,
-         st.total);
-    return 0;
-}
-
-void dumpStation(const char* when) {
-    unsigned char* g = audioGlobal();
-    Radio r;
-    if (!g || !findRadio(0, r)) return;
-    auto st = *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0);
-    if (!st || !readable(st, 0x400)) return;
-    logf("station dump %s: station %d object %p", when, stationNumber(reinterpret_cast<uint64_t>(st)),
-         static_cast<void*>(st));
-    for (int off = 0; off < 0x400; off += 0x40) logf("  st+%03X %s", off, hexAround(st + off, 0, 0x40).c_str());
-    auto set = *reinterpret_cast<unsigned char**>(st + 0x360);
-    if (set && readable(set, 0x100))
-        for (int off = 0; off < 0x100; off += 0x40) logf("  set+%03X %s", off, hexAround(set + off, 0, 0x40).c_str());
-}
-
-void scanTick() {
-    static DWORD second = 0;
-    if (g_traceMode != 3 || !g_sitesOk) return;
-    if (!g_scanStarted && inRadioVehicle()) {
-        int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-        for (int i = 0; i < count && i < 64; ++i)
-            g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
-        g_scanStarted = true;
-        dumpStation("now");
-        second = GetTickCount() + 30000;
-        if (HANDLE t = CreateThread(nullptr, 0, scanThread, nullptr, 0, nullptr)) CloseHandle(t);
-    }
-    if (second && GetTickCount() > second) {
-        second = 0;
-        dumpStation("30 s later");
-    }
-}
-
-
-// ---- Trace=4: work out the text table and read the station names and track objects ----------------------------
-//
-// The scan found the name keys in sorted 8-byte entries {u32 key, u32 offset} whose neighbours share the key's low
-// byte (a table bucketed by it). This finds that entry array around a hit, then tries each place the text could
-// start near it until the offsets of several entries all lead to text, and reads the names with it. It then dumps
-// the current station's four track objects (station +0x20..+0x38, index +0x10) and looks every u32 in them up.
-
-struct TextTable {
-    const uint32_t* entries = nullptr;  // pairs
-    size_t count = 0;
-    const unsigned char* base = nullptr;
-};
-TextTable g_text;
-
-bool readU32s(const void* p, uint32_t* out, size_t n) { return safeCopy(out, p, n * 4); }
-
-// A text at p that starts after a 0 byte: printable UTF-8, 2..200 bytes, 0-terminated.
-std::string cleanTextAt(const unsigned char* p) {
-    unsigned char prev = 1;
-    if (!safeCopy(&prev, p - 1, 1) || prev != 0) return {};
-    unsigned char buf[201];
-    if (!safeCopy(buf, p, sizeof buf)) return {};
-    size_t n = 0;
-    while (n < sizeof buf && buf[n]) {
-        if (buf[n] < 0x20) return {};
-        ++n;
-    }
-    if (n < 2 || n == sizeof buf) return {};
-    return std::string(reinterpret_cast<const char*>(buf), n);
-}
-
-bool plausibleEntry(const uint32_t* e) {
-    uint32_t v[2];
-    return readU32s(e, v, 2) && v[1] < 0x4000000;
-}
-
-// Walks out from a hit while entries stay ordered by low byte, then by key.
-bool findArray(const uint32_t* hit, TextTable& t) {
-    auto lowKey = [](const uint32_t* e, uint64_t& out) {
-        uint32_t v[2];
-        if (!readU32s(e, v, 2) || v[1] >= 0x4000000) return false;
-        out = (static_cast<uint64_t>(v[0] & 0xFF) << 32) | v[0];
-        return true;
-    };
-    uint64_t cur;
-    if (!lowKey(hit, cur)) return false;
-    const uint32_t* lo = hit;
-    for (;;) {
-        uint64_t prev, mine;
-        if (!lowKey(lo - 2, prev) || !lowKey(lo, mine) || prev > mine) break;
-        lo -= 2;
-    }
-    const uint32_t* hi = hit;
-    for (;;) {
-        uint64_t mine, next;
-        if (!lowKey(hi, mine) || !lowKey(hi + 2, next) || next < mine) break;
-        hi += 2;
-    }
-    t.entries = lo;
-    t.count = static_cast<size_t>(hi - lo) / 2 + 1;
-    return t.count >= 64;
-}
-
-std::string lookupText(uint32_t key) {
-    if (!g_text.base) return {};
-    for (size_t i = 0; i < g_text.count; ++i) {
-        uint32_t v[2];
-        if (!readU32s(g_text.entries + 2 * i, v, 2)) return {};
-        if (v[0] == key) return cleanTextAt(g_text.base + v[1]);
-    }
-    return {};
-}
-
-bool solveBase(TextTable& t) {
-    const unsigned char* start = reinterpret_cast<const unsigned char*>(t.entries);
-    const unsigned char* end = start + t.count * 8;
-    // sample entries spread over the array
-    uint32_t sample[12][2];
-    for (size_t k = 0; k < 12; ++k)
-        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 11), sample[k], 2)) return false;
-    const unsigned char* best = nullptr;
-    int bestScore = 0;
-    auto tryBase = [&](const unsigned char* b) {
-        int score = 0;
-        for (auto& sm : sample)
-            if (!cleanTextAt(b + sm[1]).empty()) ++score;
-        if (score > bestScore) {
-            bestScore = score;
-            best = b;
-        }
-    };
-    for (long d = -0x10000; d <= 0x10000; d += 4) tryBase(start + d);
-    for (long d = 0; d <= 0x10000; d += 4) tryBase(end + d);
-    logf("text: entries %p, %zu of them, best text start %p (offset %lld from entries) scores %d of 12",
-         static_cast<const void*>(t.entries), t.count, static_cast<const void*>(best),
-         static_cast<long long>(best - start), bestScore);
-    if (bestScore < 9) return false;
-    t.base = best;
-    return true;
-}
-
-struct SolveState {
-    const uint32_t* keys;
-    size_t nkeys;
-    const uint32_t* found;
-};
-
-bool findTableInRegion(const MEMORY_BASIC_INFORMATION& mbi, SolveState& st) {
-    __try {
-        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize / 4;
-        for (size_t i = 2; i + 3 < n; i += 1) {
-            uint32_t v = w[i];
-            for (size_t k = 0; k < st.nkeys; ++k) {
-                if (v != st.keys[k]) continue;
-                // a bucket neighbour: same low byte two words before or after, small offsets
-                bool nb = ((w[i - 2] & 0xFF) == (v & 0xFF) || (w[i + 2] & 0xFF) == (v & 0xFF)) &&
-                          w[i + 1] < 0x4000000;
-                if (nb) {
-                    st.found = w + i;
-                    return true;
-                }
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return false;
-}
-
-
-// Known text from the user's game (Stockyard FM, and the two songs that played on it): where it sits in memory.
-const char* const kKnownText[] = {"Across That Fine Line", "Tojo", "KOKOROKO", "Leonida Jazz",
-                                  "Stockyard FM"};
-
-struct TextHit {
-    const unsigned char* at;
-    int which;
-};
-
-bool findTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, std::vector<TextHit>* hits, int* perText) {
-    __try {
-        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize;
-        for (size_t i = 0; i + 32 < n && !g_stopWork; ++i) {
-            for (int k = 0; k < 5; ++k) {
-                const char* t = kKnownText[k];
-                if (b[i] != static_cast<unsigned char>(t[0]) || perText[k] >= 6) continue;
-                size_t len = strlen(t);
-                if (i + len < n && memcmp(b + i, t, len) == 0) {
-                    ++perText[k];
-                    hits->push_back({b + i, k});
-                }
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return true;
-}
-
-std::vector<TextHit> g_known;
-
-void findKnownText() {
-    std::vector<TextHit>& hits = g_known;
-    int perText[5] = {};
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi)) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        if (ok) findTextInRegion(mbi, &hits, perText);
-        if (next <= p) break;
-        p = next;
-    }
-    for (auto& h : hits)
-        logf("known: \"%s\" at %p (%s): %s", kKnownText[h.which], static_cast<const void*>(h.at),
-             g_text.base ? (h.at >= g_text.base ? "after text start" : "before text start") : "no table",
-             hexAround(h.at, 48, 48).c_str());
-    if (g_text.base)
-        for (auto& h : hits)
-            if (h.at >= g_text.base) logf("known: \"%s\" offset from text start 0x%llX", kKnownText[h.which],
-                                          static_cast<unsigned long long>(h.at - g_text.base));
-}
-
-DWORD WINAPI solveThread(LPVOID) {
-    Worker worker;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::vector<uint32_t> keys = g_scanKeys;
-    SolveState st{keys.data(), keys.size(), nullptr};
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    std::vector<const uint32_t*> hits;
-    while (VirtualQuery(p, &mbi, sizeof mbi)) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        if (ok) {
-            MEMORY_BASIC_INFORMATION part = mbi;
-            while (findTableInRegion(part, st)) {
-                hits.push_back(st.found);
-                auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
-                part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
-                part.BaseAddress = const_cast<unsigned char*>(after);
-                if (hits.size() > 40) break;
-            }
-        }
-        if (next <= p || hits.size() > 40) break;
-        p = next;
-    }
-    logf("text: %zu bucket-shaped hits", hits.size());
-    for (const uint32_t* h : hits) {
-        TextTable t;
-        if (!findArray(h, t)) {
-            logf("text: hit %p: array too small", static_cast<const void*>(h));
-            continue;
-        }
-        if (solveBase(t)) {
-            g_text = t;
-            break;
-        }
-    }
-    findKnownText();
-    if (!g_text.base) {
-        logf("text: no table solved");
-        return 0;
-    }
-    for (size_t i = 0; i < keys.size(); ++i)
-        logf("text: station %zu key %08X = \"%s\"", i, keys[i], lookupText(keys[i]).c_str());
-    return 0;
-}
-
-
-// Trace=5: the text block is far from the entries, so anchor on a known title: for each entry, suppose it is
-// that title and check the start it implies against a sample of other entries. Then find the keys of the known
-// texts and look for those keys elsewhere in memory (the track records).
-bool anchorSolve(TextTable& t, const unsigned char* anchor) {
-    uint32_t sample[16][2];
-    for (size_t k = 0; k < 16; ++k)
-        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 15), sample[k], 2)) return false;
-    const unsigned char* best = nullptr;
-    int bestScore = 0;
-    for (size_t i = 0; i < t.count && !g_stopWork; ++i) {
-        uint32_t v[2];
-        if (!readU32s(t.entries + 2 * i, v, 2)) return false;
-        const unsigned char* b = anchor - v[1];
-        int score = 0;
-        for (auto& sm : sample) {
-            if (!cleanTextAt(b + sm[1]).empty()) ++score;
-            else if (score < 3) break;
-        }
-        if (score > bestScore) {
-            bestScore = score;
-            best = b;
-        }
-    }
-    logf("text: anchored start %p scores %d of 16", static_cast<const void*>(best), bestScore);
-    if (bestScore < 12) return false;
-    t.base = best;
-    return true;
-}
-
-uint32_t keyForAddress(const unsigned char* at) {
-    for (size_t i = 0; i < g_text.count; ++i) {
-        uint32_t v[2];
-        if (!readU32s(g_text.entries + 2 * i, v, 2)) return 0;
-        if (g_text.base + v[1] == at) return v[0];
-    }
-    return 0;
-}
-
-DWORD WINAPI solve5Thread(LPVOID) {
-    Worker worker;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::vector<uint32_t> keys = g_scanKeys;
-    SolveState st{keys.data(), keys.size(), nullptr};
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    TextTable t;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && !t.entries) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        MEMORY_BASIC_INFORMATION part = mbi;
-        while (ok && findTableInRegion(part, st)) {
-            TextTable c;
-            if (findArray(st.found, c)) {
-                t = c;
-                break;
-            }
-            auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
-            part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
-            part.BaseAddress = const_cast<unsigned char*>(after);
-        }
-        if (next <= p) break;
-        p = next;
-    }
-    if (!t.entries) {
-        logf("text: no entry array");
-        return 0;
-    }
-    logf("text: entries %p, %zu of them", static_cast<const void*>(t.entries), t.count);
-    findKnownText();
-    for (auto& h : g_known) {
-        if (h.which != 0) continue;
-        if (anchorSolve(t, h.at)) break;
-    }
-    if (!t.base) {
-        logf("text: no start found from the anchors");
-        return 0;
-    }
-    g_text = t;
-    for (size_t i = 0; i < keys.size(); ++i)
-        logf("text: station %zu (wheel %zu) key %08X = \"%s\"", i, i + 1, keys[i], lookupText(keys[i]).c_str());
-    std::vector<uint32_t> found;
-    for (auto& h : g_known) {
-        uint32_t k = keyForAddress(h.at);
-        logf("text: \"%s\" at %p has key %08X", kKnownText[h.which], static_cast<const void*>(h.at), k);
-        if (k) found.push_back(k);
-    }
-    // where those keys are used: reuse the key scan
-    g_scanKeys = found;
-    scanThread(nullptr);
-    return 0;
-}
-
-void solve5Tick() {
-    static bool started = false;
-    if (g_traceMode != 5 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-    for (int i = 0; i < count && i < 64; ++i)
-        g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    if (HANDLE th = CreateThread(nullptr, 0, solve5Thread, nullptr, 0, nullptr)) CloseHandle(th);
-}
-
-
-// Trace=6: anchor with every known string (and the current station's own key against "Stockyard FM"), then read
-// the station's track list: sorted pairs {station key, track key}.
-uint32_t offsetOfKey(const TextTable& t, uint32_t key) {
-    for (size_t i = 0; i < t.count; ++i) {
-        uint32_t v[2];
-        if (!readU32s(t.entries + 2 * i, v, 2)) return ~0u;
-        if (v[0] == key) return v[1];
-    }
-    return ~0u;
-}
-
-int scoreBase(const TextTable& t, const unsigned char* b) {
-    int score = 0;
-    for (size_t k = 0; k < 16; ++k) {
-        uint32_t v[2];
-        if (!readU32s(t.entries + 2 * (k * (t.count - 1) / 15), v, 2)) return 0;
-        if (!cleanTextAt(b + v[1]).empty()) ++score;
-    }
-    return score;
-}
-
-bool findPairsInRegion(const MEMORY_BASIC_INFORMATION& mbi, uint32_t stationKey, const uint32_t** out) {
-    __try {
-        auto w = static_cast<const uint32_t*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize / 4;
-        for (size_t i = 4; i + 6 < n; i += 2) {
-            // {key, h} pairs, h ascending, and at least two of the four neighbours' keys equal to some key
-            if (w[i] != stationKey) continue;
-            if (!(w[i - 1] < w[i + 1] && w[i + 1] < w[i + 3] && w[i - 3] < w[i - 1])) continue;
-            *out = w + i;
-            return true;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return false;
-}
-
-void readTrackList(uint32_t stationKey) {
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    const uint32_t* hit = nullptr;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && !hit) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        if (ok) findPairsInRegion(mbi, stationKey, &hit);
-        if (next <= p) break;
-        p = next;
-    }
-    if (!hit) {
-        logf("tracklist: no pair list for station key %08X", stationKey);
-        return;
-    }
-    // walk back to the start of the ascending run, then list the station's entries
-    const uint32_t* lo = hit;
-    for (int i = 0; i < 200000; ++i) {
-        uint32_t a[4];
-        if (!readU32s(lo - 2, a, 4) || !(a[1] < a[3])) break;
-        lo -= 2;
-    }
-    logf("tracklist: pairs start %p (hit %p)", static_cast<const void*>(lo), static_cast<const void*>(hit));
-    int shown = 0, total = 0;
-    for (const uint32_t* e = lo; total < 200000; e += 2, ++total) {
-        uint32_t a[4];
-        if (!readU32s(e, a, 4)) break;
-        if (a[0] == stationKey && shown < 60) {
-            ++shown;
-            logf("tracklist: %08X -> \"%s\"", a[1], lookupText(a[1]).c_str());
-        }
-        if (!(a[1] < a[3])) break;
-    }
-    logf("tracklist: %d pairs, %d for this station", total + 1, shown);
-}
-
-DWORD WINAPI solve6Thread(LPVOID param) {
-    Worker worker;
-    uint32_t currentKey = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(param));
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::vector<uint32_t> keys = g_scanKeys;
-    SolveState st{keys.data(), keys.size(), nullptr};
-    unsigned char* p = nullptr;
-    MEMORY_BASIC_INFORMATION mbi;
-    TextTable t;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && !t.entries) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        MEMORY_BASIC_INFORMATION part = mbi;
-        while (ok && findTableInRegion(part, st)) {
-            TextTable c;
-            if (findArray(st.found, c)) {
-                t = c;
-                break;
-            }
-            auto after = reinterpret_cast<const unsigned char*>(st.found) + 4;
-            part.RegionSize -= static_cast<size_t>(after - static_cast<const unsigned char*>(part.BaseAddress));
-            part.BaseAddress = const_cast<unsigned char*>(after);
-        }
-        if (next <= p) break;
-        p = next;
-    }
-    if (!t.entries) {
-        logf("text: no entry array");
-        return 0;
-    }
-    findKnownText();
-    uint32_t off = offsetOfKey(t, currentKey);
-    logf("text: entries %p (%zu); current station key %08X has offset %X", static_cast<const void*>(t.entries),
-         t.count, currentKey, off);
-    const unsigned char* best = nullptr;
-    int bestScore = 0;
-    for (auto& h : g_known) {
-        if (h.which == 4 && off != ~0u) {  // "Stockyard FM": the current station's own entry
-            int sc = scoreBase(t, h.at - off);
-            logf("text: anchor \"Stockyard FM\" at %p with its key: start %p scores %d of 16",
-                 static_cast<const void*>(h.at), static_cast<const void*>(h.at - off), sc);
-            if (sc > bestScore) {
-                bestScore = sc;
-                best = h.at - off;
-            }
-        }
-        // the hit's own entry, whichever it is
-        for (size_t i = 0; i < t.count && !g_stopWork; i += 1) {
-            uint32_t v[2];
-            if (!readU32s(t.entries + 2 * i, v, 2)) break;
-            const unsigned char* b = h.at - v[1];
-            std::string first = cleanTextAt(b + 0);
-            (void)first;
-            uint32_t s0[2];
-            if (!readU32s(t.entries, s0, 2) || cleanTextAt(b + s0[1]).empty()) continue;
-            int sc = scoreBase(t, b);
-            if (sc > bestScore) {
-                bestScore = sc;
-                best = b;
-                logf("text: anchor \"%s\" at %p as entry %zu: start %p scores %d", kKnownText[h.which],
-                     static_cast<const void*>(h.at), i, static_cast<const void*>(b), sc);
-            }
-        }
-    }
-    logf("text: best start %p scores %d of 16", static_cast<const void*>(best), bestScore);
-    if (bestScore >= 12) {
-        t.base = best;
-        g_text = t;
-        for (size_t i = 0; i < keys.size(); ++i)
-            logf("text: station %zu (wheel %zu) key %08X = \"%s\"", i, i + 1, keys[i], lookupText(keys[i]).c_str());
-    }
-    readTrackList(currentKey);
-    for (auto& h : g_known)
-        if (reinterpret_cast<uintptr_t>(h.at) < 0x1000000000ull)
-            for (int k = -4; k < 4; ++k)
-                logf("ui near \"%s\" %p%+d: %s", kKnownText[h.which], static_cast<const void*>(h.at), k * 64,
-                     hexAround(h.at + k * 64, 0, 64).c_str());
-    return 0;
-}
-
-void solve6Tick() {
-    static bool started = false;
-    if (g_traceMode != 6 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-    for (int i = 0; i < count && i < 64; ++i)
-        g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    int cur = stationIndex();
-    uint32_t key = cur >= 0 && cur < count ? static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(cur)) : 0;
-    logf("trace6: current station %d (wheel %d) key %08X", cur, cur + 1, key);
-    if (HANDLE th = CreateThread(nullptr, 0, solve6Thread, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(key)), 0,
-                                 nullptr))
-        CloseHandle(th);
-}
-
-
-// Trace=7: read watchpoints on text the radio display shows, to catch the game's text lookup in the act.
-// Exact strings (0 before and after) in the text blocks (0x18_0000_0000..0x19_0000_0000).
-const char* const kWatchText[] = {"Stockyard FM", "Emerge", "FISCHERSPOONER", "UNDERSCORES"};
-
-bool exactTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
-    __try {
-        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize;
-        for (size_t i = 1; i + 32 < n && !g_stopWork; ++i) {
-            if (b[i - 1] != 0) continue;
-            for (int k = 0; k < 4; ++k) {
-                if (found[k]) continue;
-                size_t len = strlen(kWatchText[k]);
-                if (b[i] == static_cast<unsigned char>(kWatchText[k][0]) && memcmp(b + i, kWatchText[k], len) == 0 &&
-                    b[i + len] == 0)
-                    found[k] = b + i;
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return true;
-}
-
-DWORD WINAPI watch7Thread(LPVOID) {
-    Worker worker;
-    const unsigned char* found[4] = {};
-    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
-    MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
-        if (ok) exactTextInRegion(mbi, found);
-        if (next <= p) break;
-        p = next;
-    }
-    uint64_t dr7 = 0;
-    for (int k = 0; k < 4; ++k) {
-        logf("watch7: \"%s\" at %p", kWatchText[k], static_cast<const void*>(found[k]));
-        g_watch[k] = reinterpret_cast<uint64_t>(found[k]) & ~3ull;
-        g_watchNames[k] = kWatchText[k];
-        // enable k, read/write (11), 4 bytes (11)
-        if (found[k]) dr7 |= (1ull << (2 * k)) | (3ull << (16 + 4 * k)) | (3ull << (18 + 4 * k));
-    }
-    if (!dr7 || g_stopWork) return 0;
-    ensureVeh();
-    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true, dr7};
-    int n = runArm(job);
-    g_armed = true;
-    logf("watch7: watching on %d threads; switch away from Stockyard FM and back with the game's radio", n);
-    return 0;
-}
-
-void watch7Tick() {
-    static bool started = false;
-    if (g_traceMode != 7 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    if (HANDLE th = CreateThread(nullptr, 0, watch7Thread, nullptr, 0, nullptr)) CloseHandle(th);
-}
-
-
-// ---- Trace=8: log every text the game resolves (key, dictionary, text) -----------------------------------------
-void text8Tick() {
-    static bool armed = false;
-    if (g_traceMode != 8 || !g_sitesOk) return;
-    int n = g_textRecCount.load();
-    if (n > kMaxTextRecs) n = kMaxTextRecs;
-    for (; g_textRecsLogged < n && g_textRecs[g_textRecsLogged].ready; ++g_textRecsLogged) {
-        const TextRec& r = g_textRecs[g_textRecsLogged];
-        logf("text8: key %016llX hash %08X flags %02X \"%s\" stack 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX",
-             static_cast<unsigned long long>(r.key), r.dict, r.flags, r.text,
-             static_cast<unsigned long long>(r.rets[0]), static_cast<unsigned long long>(r.rets[1]),
-             static_cast<unsigned long long>(r.rets[2]), static_cast<unsigned long long>(r.rets[3]),
-             static_cast<unsigned long long>(r.rets[4]), static_cast<unsigned long long>(r.rets[5]));
-    }
-    if (armed) return;
-    armed = true;
-    static const unsigned char site[] = {0x48, 0x85, 0xFF, 0x74, 0x18, 0x48, 0x89, 0xF1, 0x48, 0x89, 0xFA};
-    if (memcmp(g_base + 0xC3F4E1, site, sizeof site) != 0) {
-        logf("text8: code at rva 0xC3F4E1 isn't the expected one; not arming");
-        return;
-    }
-    int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-    for (int i = 0; i < count && i < 64; ++i)
-        logf("text8: station %d (wheel %d) name key %08X", i, i + 1,
-             static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
-    ensureVeh();
-    g_execRva = 0xC3F4E1;
-    uint64_t addr = reinterpret_cast<uint64_t>(g_base + 0xC3F4E1);
-    ArmJob job{{addr, 0, 0, 0}, true, 1};  // DR0 enabled, execute (RW 00, LEN 00)
-    int threads = runArm(job);
-    g_armed = true;
-    logf("text8: breakpoint set on %d threads; open the game's radio list and browse it", threads);
-}
-
-
-// ---- Trace=9: are the small numbers in track objects offsets into the music text block? -----------------------
-struct TrackVal {
-    int station, slot, off;
-    uint32_t v;
-};
-std::vector<TrackVal> g_trackVals;
-const char* const kSongText[] = {"She Got Assets", "Lucretia My Reflection", "Type Shit", "The Sisters of Mercy",
-                                 "Storm I", "Across That Fine Line", "Damn It Feels Good to Be a Gangsta"};
-constexpr int kSongTextCount = sizeof kSongText / sizeof kSongText[0];
-
-bool songTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
-    __try {
-        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize;
-        for (size_t i = 1; i + 64 < n && !g_stopWork; ++i) {
-            if (b[i - 1] != 0) continue;
-            for (int k = 0; k < kSongTextCount; ++k) {
-                if (found[k]) continue;
-                size_t len = strlen(kSongText[k]);
-                if (_strnicmp(reinterpret_cast<const char*>(b + i), kSongText[k], len) == 0 && b[i + len] == 0)
-                    found[k] = b + i;
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return true;
-}
-
-struct Window {
-    uintptr_t lo = 0;
-    std::vector<unsigned char> bytes;
-    bool isStart(uintptr_t a) const {
-        if (a <= lo || a + 2 >= lo + bytes.size()) return false;
-        size_t i = a - lo;
-        if (bytes[i - 1] != 0 || bytes[i] < 0x20 || bytes[i] >= 0x7F) return false;
-        for (size_t k = i; k < i + 160 && k < bytes.size(); ++k) {
-            if (bytes[k] == 0) return k - i >= 2;
-            if (bytes[k] < 0x20) return false;
-        }
-        return false;
-    }
-    std::string at(uintptr_t a) const {
-        std::string t;
-        for (size_t i = a - lo; i < bytes.size() && bytes[i] && t.size() < 100; ++i) t += static_cast<char>(bytes[i]);
-        return t;
-    }
-};
-
-DWORD WINAPI songs9Thread(LPVOID) {
-    Worker worker;
-    const unsigned char* found[kSongTextCount] = {};
-    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
-    MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
-        if (ok) songTextInRegion(mbi, found);
-        if (next <= p) break;
-        p = next;
-    }
-    const unsigned char* anchor = nullptr;
-    for (int k = 0; k < kSongTextCount; ++k) {
-        logf("songs9: \"%s\" at %p", kSongText[k], static_cast<const void*>(found[k]));
-        if (!anchor && found[k]) anchor = found[k];
-    }
-    if (!anchor || g_stopWork) return 0;
-    // 48 MB around the first one, page by page
-    Window w;
-    w.lo = (reinterpret_cast<uintptr_t>(anchor) - (24ull << 20)) & ~0xFFFull;
-    w.bytes.assign(48ull << 20, 0);
-    for (size_t off = 0; off < w.bytes.size(); off += 0x1000)
-        safeCopy(w.bytes.data() + off, reinterpret_cast<const void*>(w.lo + off), 0x1000);
-    std::vector<uint32_t> vals;
-    for (auto& t : g_trackVals) vals.push_back(t.v);
-    std::sort(vals.begin(), vals.end());
-    vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
-    logf("songs9: %zu track values, %zu distinct", g_trackVals.size(), vals.size());
-    struct Cand {
-        uintptr_t base;
-        int score;
-    };
-    std::vector<Cand> best;
-    for (int k = 0; k < kSongTextCount && !g_stopWork; ++k) {
-        if (!found[k]) continue;
-        for (uint32_t v : vals) {
-            uintptr_t b = reinterpret_cast<uintptr_t>(found[k]) - v;
-            bool dup = false;
-            for (auto& c : best) dup |= c.base == b;
-            if (dup) continue;
-            int score = 0;
-            for (uint32_t u : vals) score += w.isStart(b + u);
-            if (score >= 8) best.push_back({b, score});
-        }
-    }
-    std::sort(best.begin(), best.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-    for (size_t i = 0; i < best.size() && i < 8; ++i)
-        logf("songs9: base %p scores %d of %zu", reinterpret_cast<void*>(best[i].base), best[i].score, vals.size());
-    if (best.empty()) {
-        logf("songs9: the track values aren't offsets from any of the song texts");
-        return 0;
-    }
-    for (size_t i = 0; i < best.size() && i < 2; ++i) {
-        uintptr_t b = best[i].base;
-        for (auto& t : g_trackVals)
-            if (w.isStart(b + t.v))
-                logf("songs9: base %zu station %d (wheel %d) slot %d +0x%02X %08X \"%s\"", i, t.station, t.station + 1,
-                     t.slot, t.off, t.v, w.at(b + t.v).c_str());
-    }
-    return 0;
-}
-
-void songs9Tick() {
-    static bool started = false;
-    if (g_traceMode != 9 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    unsigned char* g = audioGlobal();
-    uint32_t count = 0;
-    if (!g || !safeCopy(&count, g + 0x840, 4) || count > 0x100) {
-        logf("songs9: no station list (count %u)", count);
-        return;
-    }
-    for (uint32_t i = 0; i < count; ++i) {
-        unsigned char* st = nullptr;
-        if (!safeCopy(&st, g + 0x40 + 8 * i, 8) || !st) continue;
-        for (int k = 0; k < 4; ++k) {
-            unsigned char* tr = nullptr;
-            if (!safeCopy(&tr, st + 0x20 + 8 * k, 8) || !tr) continue;
-            uint32_t v[64];
-            if (!safeCopy(v, tr, sizeof v)) continue;
-            for (int o = 2; o < 64; ++o)
-                if (v[o] >= 0x100 && v[o] < 0x4000000) g_trackVals.push_back({static_cast<int>(i), k, o * 4, v[o]});
-        }
-    }
-    logf("songs9: %zu stations read", static_cast<size_t>(count));
-    if (HANDLE th = CreateThread(nullptr, 0, songs9Thread, nullptr, 0, nullptr)) CloseHandle(th);
-}
-
-
-// ---- Trace=10: read watchpoints on every copy of the song now playing (WatchText= in the ini) -----------------
-char g_watch10Text[128];
-
-std::string g_watch10Own;
-constexpr int kMaxCopies = 16;
-
-// Every copy, anywhere in a string or not: the radio list keeps its own copy of the song it shows.
-void copiesInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found, int& n) {
-    __try {
-        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
-        size_t len = strlen(g_watch10Text), size = mbi.RegionSize;
-        unsigned char c0 = static_cast<unsigned char>(g_watch10Text[0]);
-        for (size_t i = 0; i + len < size && n < kMaxCopies && !g_stopWork; ++i) {
-            if ((b[i] | 0x20) != (c0 | 0x20)) continue;
-            if (_strnicmp(reinterpret_cast<const char*>(b + i), g_watch10Text, len) != 0) continue;
-            if (b + i == reinterpret_cast<const unsigned char*>(g_watch10Own.data())) continue;
-            found[n++] = b + i;
-            i += len;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
-
-DWORD WINAPI watch10Thread(LPVOID) {
-    Worker worker;
-    const unsigned char* found[kMaxCopies] = {};
-    int n = 0;
-    auto p = reinterpret_cast<unsigned char*>(0x10000ull);
-    MEMORY_BASIC_INFORMATION mbi;
-    while (n < kMaxCopies && VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x7FF000000000ull &&
-           !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READWRITE | PAGE_READONLY | PAGE_WRITECOPY)) && mbi.AllocationBase != g_module;
-        if (ok) copiesInRegion(mbi, found, n);
-        if (next <= p) break;
-        p = next;
-    }
-    static char names[4][160];
-    uint64_t dr7 = 0;
-    for (int k = 0; k < n; ++k)
-        logf("watch10: copy %d at %p: %s", k, static_cast<const void*>(found[k]), hexAround(found[k], 32, 48).c_str());
-    // the source text in the 0x18_xxxx_xxxx block last, the others (the screen's copies) first
-    std::stable_sort(found, found + n, [](const unsigned char* a, const unsigned char* b) {
-        auto src = [](const unsigned char* x) { return (reinterpret_cast<uintptr_t>(x) >> 32) == 0x18; };
-        return !src(a) && src(b);
-    });
-    if (n > 4) n = 4;
-    for (int k = 0; k < n; ++k) {
-        logf("watch10: watching copy at %p", static_cast<const void*>(found[k]));
-        snprintf(names[k], sizeof names[k], "%s #%d", g_watch10Text, k);
-        g_watch[k] = reinterpret_cast<uint64_t>(found[k]) & ~3ull;
-        g_watchNames[k] = names[k];
-        dr7 |= (1ull << (2 * k)) | (3ull << (16 + 4 * k)) | (3ull << (18 + 4 * k));  // read/write, 4 bytes
-    }
-    if (!dr7 || g_stopWork) {
-        logf("watch10: no copy of \"%s\" found", g_watch10Text);
-        return 0;
-    }
-    ensureVeh();
-    ArmJob job{{g_watch[0], g_watch[1], g_watch[2], g_watch[3]}, true, dr7};
-    int threads = runArm(job);
-    g_armed = true;
-    logf("watch10: watching on %d threads; leave the radio list open on that station until the song changes", threads);
-    return 0;
-}
-
-void watch10Tick() {
-    static bool started = false;
-    if (g_traceMode != 10 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    std::string t = iniGet("RadioWheel", "WatchText", "");
-    if (t.size() < 3) {
-        logf("watch10: set WatchText= to the song now playing");
-        return;
-    }
-    snprintf(g_watch10Text, sizeof g_watch10Text, "%s", t.c_str());
-    g_watch10Own = t;
-    if (HANDLE th = CreateThread(nullptr, 0, watch10Thread, nullptr, 0, nullptr)) CloseHandle(th);
-}
-
-
-// ---- Trace=11: who points at the song's title and artist in the music text block? ---------------------------
-const char* const kRefText[] = {"Winners", "STANLEY CLARKE & GEORGE DUKE", "Vanity Kills", "ABC"};
-constexpr int kRefTextCount = sizeof kRefText / sizeof kRefText[0];
-
-bool refTextInRegion(const MEMORY_BASIC_INFORMATION& mbi, const unsigned char** found) {
-    __try {
-        auto b = static_cast<const unsigned char*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize;
-        for (size_t i = 1; i + 64 < n && !g_stopWork; ++i) {
-            if (b[i - 1] != 0) continue;
-            for (int k = 0; k < kRefTextCount; ++k) {
-                if (found[k]) continue;
-                size_t len = strlen(kRefText[k]);
-                if (memcmp(b + i, kRefText[k], len) == 0 && b[i + len] == 0) found[k] = b + i;
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return true;
-}
-
-struct RefHit {
-    const unsigned char* at;
-    int which;
-};
-
-void refsInRegion(const MEMORY_BASIC_INFORMATION& mbi, const uint64_t* targets, std::vector<RefHit>& hits) {
-    __try {
-        auto q = static_cast<const uint64_t*>(mbi.BaseAddress);
-        size_t n = mbi.RegionSize / 8;
-        for (size_t i = 0; i < n && hits.size() < 60 && !g_stopWork; ++i) {
-            uint64_t v = q[i];
-            if ((v >> 36) != 1) continue;  // 0x10_0000_0000..0x1F_FFFF_FFFF
-            for (int k = 0; k < kRefTextCount; ++k)
-                if (targets[k] && v == targets[k]) hits.push_back({reinterpret_cast<const unsigned char*>(q + i), k});
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
-
-DWORD WINAPI refs11Thread(LPVOID) {
-    Worker worker;
-    const unsigned char* found[kRefTextCount] = {};
-    auto p = reinterpret_cast<unsigned char*>(0x1800000000ull);
-    MEMORY_BASIC_INFORMATION mbi;
-    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x1900000000ull && !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
-        if (ok) refTextInRegion(mbi, found);
-        if (next <= p) break;
-        p = next;
-    }
-    uint64_t targets[kRefTextCount] = {};
-    for (int k = 0; k < kRefTextCount; ++k) {
-        targets[k] = reinterpret_cast<uint64_t>(found[k]);
-        logf("refs11: \"%s\" at %p", kRefText[k], static_cast<const void*>(found[k]));
-    }
-    std::vector<RefHit> hits;
-    p = reinterpret_cast<unsigned char*>(0x10000ull);
-    while (VirtualQuery(p, &mbi, sizeof mbi) && reinterpret_cast<uintptr_t>(p) < 0x7FF000000000ull && !g_stopWork) {
-        unsigned char* next = static_cast<unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
-        bool ok = mbi.State == MEM_COMMIT && mbi.AllocationBase != g_module &&
-                  !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS | PAGE_NOCACHE | PAGE_WRITECOMBINE)) &&
-                  (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY));
-        if (ok) refsInRegion(mbi, targets, hits);
-        if (next <= p) break;
-        p = next;
-    }
-    logf("refs11: %zu pointers", hits.size());
-    for (auto& h : hits) {
-        logf("refs11: \"%s\" from %p", kRefText[h.which], static_cast<const void*>(h.at));
-        for (int k = -2; k < 2; ++k) logf("    %+4d %s", k * 48, hexAround(h.at + k * 48, 0, 48).c_str());
-    }
-    return 0;
-}
-
-void refs11Tick() {
-    static bool started = false;
-    if (g_traceMode != 11 || !g_sitesOk || started || !inRadioVehicle()) return;
-    started = true;
-    if (HANDLE th = CreateThread(nullptr, 0, refs11Thread, nullptr, 0, nullptr)) CloseHandle(th);
-}
-
-void dumpTracks() {
-    Radio r;
-    if (!findRadio(0, r)) return;
-    auto st = *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0);
-    if (!st || !readable(st, 0x40)) return;
-    logf("tracks: station %d, index field %u", stationNumber(reinterpret_cast<uint64_t>(st)),
-         *reinterpret_cast<uint32_t*>(st + 0x14));
-    for (int k = 0; k < 4; ++k) {
-        auto tr = *reinterpret_cast<unsigned char**>(st + 0x20 + 8 * k);
-        logf("tracks: slot %d -> %p", k, static_cast<void*>(tr));
-        if (!tr) continue;
-        for (int off = 0; off < 0x100; off += 0x40) logf("    tr+%03X %s", off, hexAround(tr + off, 0, 0x40).c_str());
-        for (int off = 0; off < 0x100; off += 4) {
-            uint32_t v;
-            if (!safeCopy(&v, tr + off, 4) || v < 0x10000) continue;
-            std::string t = lookupText(v);
-            if (!t.empty()) logf("    tr+%03X key %08X = \"%s\"", off, v, t.c_str());
-        }
-    }
-}
-
-void solveTick() {
-    static bool started = false;
-    static DWORD tracksAt = 0;
-    if (g_traceMode != 4 || !g_sitesOk) return;
-    if (!started && inRadioVehicle()) {
-        started = true;
-        int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
-        for (int i = 0; i < count && i < 64; ++i)
-            g_scanKeys.push_back(static_cast<uint32_t>(AUDIO::GET_RADIO_STATION_NAME(i)));
-        if (HANDLE t = CreateThread(nullptr, 0, solveThread, nullptr, 0, nullptr)) CloseHandle(t);
-        tracksAt = GetTickCount() + 40000;
-    }
-    if (tracksAt && GetTickCount() > tracksAt) {
-        tracksAt = 0;
-        dumpTracks();
-    }
-}
-
 // ---- mouse capture -----------------------------------------------------------------------------------------
 
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
@@ -1908,32 +555,39 @@ bool gameInFront() {
     return pid == GetCurrentProcessId();
 }
 
-// Space, Shift and Ctrl on the On Demand page, taken before Windows hands them to anyone. blockGameKey alone isn't
-// enough: vodka also notes keys from its window's WM_KEYDOWN.
+// The On Demand page's three keys, taken before Windows hands them to anyone. blockGameKey alone isn't enough: vodka also
+// notes keys from its window's WM_KEYDOWN. Shift, Ctrl and Alt are either one, left or right.
+bool sameKey(int want, DWORD vk) {
+    switch (want) {
+        case VK_SHIFT: return vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT;
+        case VK_CONTROL: return vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL;
+        case VK_MENU: return vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU;
+        default: return static_cast<DWORD>(want) == vk;
+    }
+}
+
 LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp) {
-    static const struct { DWORD vk; std::atomic<int>* presses; } keys[] = {
-        {VK_SPACE, &g_spaces},    {VK_LSHIFT, &g_shifts}, {VK_RSHIFT, &g_shifts},
-        {VK_LCONTROL, &g_ctrls}, {VK_RCONTROL, &g_ctrls},
-    };
-    static bool down[5], ours[5];  // held; its press was kept from the game
+    static bool down[256], ours[256];  // held; its press was kept from the game
     if (code == HC_ACTION) {
-        const DWORD vk = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp)->vkCode;
-        for (int i = 0; i < 5; ++i) {
-            if (keys[i].vk != vk) continue;
+        const DWORD vk = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp)->vkCode & 0xFF;
+        int which = -1;
+        for (int i = 0; i < kPodKeys; ++i)
+            if (sameKey(g_podVk[i].load(), vk)) which = i;
+        if (which >= 0) {
             if (wp == WM_KEYUP || wp == WM_SYSKEYUP) {
                 // the game gets the release of every press it saw, and of no other, also after the wheel has closed
-                const bool keep = ours[i];
-                down[i] = ours[i] = false;
+                const bool keep = ours[vk];
+                down[vk] = ours[vk] = false;
                 if (keep) return 1;
-                break;
+            } else {
+                const bool page = g_podKeys.load() && gameInFront();
+                if (!down[vk] && page) {  // a key already held when the page comes up (the handbrake) isn't a press
+                    ours[vk] = true;
+                    ++g_podPresses[which];
+                }
+                down[vk] = true;
+                if (ours[vk] || page) return 1;
             }
-            const bool page = g_podKeys.load() && gameInFront();
-            if (!down[i] && page) {  // a key already held when the page comes up (the handbrake) isn't a press
-                ours[i] = true;
-                ++*keys[i].presses;
-            }
-            down[i] = true;
-            if (ours[i] || page) return 1;
         }
     }
     return CallNextHookEx(g_keyHook, code, wp, lp);
@@ -1947,7 +601,7 @@ DWORD WINAPI hookThread(LPVOID) {
     // reports for its temp copy (the mods folder), and run it beside the first.
     g_hook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
     g_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, keyProc, GetModuleHandleW(nullptr), 0);
-    if (!g_keyHook) logf("no keyboard hook (error %lu): Space, Shift and Ctrl won't work on the On Demand page", GetLastError());
+    if (!g_keyHook) logf("no keyboard hook (error %lu): the On Demand page's keys won't work", GetLastError());
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -1977,9 +631,6 @@ void onUnload() {
     podSave();
     slowDown(false);
     stopFilter();
-    g_stopWork = true;
-    for (int i = 0; i < 400 && g_workers.load(); ++i) Sleep(25);
-    traceStop();
     releaseCamera();
     stopHookThread();
 }
@@ -2632,11 +1283,19 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         if (all.size() > 1) {
             size_t n = 0;
             while (n < all.size() && all[n] != ep) ++n;
-            hints.push_back((pad ? "Y: Next Episode (" : "CTRL / SPACE: Episode (") + std::to_string(n + 1) + " of " +
-                            std::to_string(all.size()) + ")");
+            const std::string& prev = pad ? g_pad.name[3] : g_podKeyName[kPrevKey];
+            const std::string& next = pad ? g_pad.name[2] : g_podKeyName[kNextKey];
+            const std::string keys = prev.empty() ? next : next.empty() ? prev : prev + " / " + next;
+            if (!keys.empty())
+                hints.push_back(keys + (prev.empty() ? ": Next Episode (" : next.empty() ? ": Previous Episode (" : ": Episode (") +
+                                std::to_string(n + 1) + " of " + std::to_string(all.size()) + ")");
         }
-        hints.push_back(std::string(pad ? "X" : "SHIFT") + (playing ? ": Pause" : ": Play") +
-                        (len > 0 ? pad ? "     B / A: Skip" : "     RMB / LMB: Skip" : ""));
+        const std::string play = pad ? g_pad.name[4] : g_podKeyName[kPlayKey];
+        std::string skip = pad ? g_pad.name[5] + " / " + g_pad.name[6] : "RMB / LMB";
+        if (pad && (g_pad.name[5].empty() || g_pad.name[6].empty())) skip = g_pad.name[5] + g_pad.name[6];
+        std::string line = play.empty() ? "" : play + (playing ? ": Pause" : ": Play");
+        if (len > 0 && !skip.empty()) line += (line.empty() ? "" : "     ") + skip + ": Skip";
+        if (!line.empty()) hints.push_back(line);
     }
     if (g_podMem[ep].done) hints.insert(hints.begin(), "Finished");
     const float bar = len > 0 ? step * 1.15f : 0, hint = fine * 1.25f;
@@ -2799,8 +1458,9 @@ void filterScreen(bool on) {
     }
 }
 
-// The controller's way in: hold LB, then D-pad Left. Alone, LB is the game's weapon wheel and D-pad Left its radio menu,
-// so the combo is kept from the game until both are let go, and the right stick until it's back in the middle.
+// The controller's way in: hold LB, then D-pad Left (PadComboHold, PadComboPress). Alone, LB is the game's weapon wheel
+// and D-pad Left its radio menu, so the combo is kept from the game until both are let go, and the right stick until
+// it's back in the middle.
 // blockGamePad is a addition to ViceHook (patches/vicehook-block-game-pad.patch); without it the combo is off.
 class PadCombo {
 public:
@@ -2812,16 +1472,17 @@ public:
         static const auto block = reinterpret_cast<void (*)(WORD, BOOL)>(
             GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "blockGamePad"));
         static bool told = false;
-        if (!block && !told) logf("this ViceHook.dll has no blockGamePad: LB + D-pad Left is off");
+        if (!block && !told) logf("this ViceHook.dll has no blockGamePad: the controller combo is off");
         told = true;
         if (!getPadState(&pad)) pad = {};
-        const bool lb = pad.buttons & kLB, left = pad.buttons & kLeft;
+        const bool lb = pad.buttons & g_pad.hold, left = pad.buttons & g_pad.press;
         const ULONGLONG now = GetTickCount64();
         if (!lb) armed_ = false;
         else if (!left) armed_ = true;  // LB first: D-pad Left first is the game's own menu
         const bool usable = block && g_on[kPadCombo];
         held = usable && armed_ && left;
-        const WORD mine = !open ? 0 : pods ? kSection | kPlay | kNext | kBack | kAhead : held ? kSection : 0;
+        const WORD podButtons = g_pad.page | g_pad.play | g_pad.next | g_pad.prev | g_pad.back | g_pad.ahead;
+        const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page : 0;
         pressed = block ? pad.buttons & ~last_ & mine : 0;
         last_ = pad.buttons;
         if (!block) return;
@@ -2835,18 +1496,14 @@ public:
         if (!open && (std::abs(static_cast<int>(pad.thumbRX)) + std::abs(static_cast<int>(pad.thumbRY)) < 9000 ||
                       now - closedAt_ > 1000))
             closedAt_ = 0;
-        WORD buttons = kept_ | (blocking_ ? kLB | kLeft : 0);
+        WORD buttons = kept_ | (blocking_ ? g_pad.hold | g_pad.press : 0);
         // ahead of the press, so that the game never sees its first frame
-        if (usable && armed_ && wheelUsable()) buttons |= kLeft;
+        if (usable && armed_ && wheelUsable()) buttons |= g_pad.press;
         if (buttons || closedAt_) block(buttons, closedAt_ != 0);
     }
 
-    // XINPUT_GAMEPAD_RIGHT_THUMB, _X, _Y, _B, _A
-    static constexpr WORD kSection = 0x0080, kPlay = 0x4000, kNext = 0x8000, kBack = 0x2000, kAhead = 0x1000;
-
 private:
     WORD last_ = 0, kept_ = 0;
-    static constexpr WORD kLB = 0x0100, kLeft = 0x0004;  // XINPUT_GAMEPAD_LEFT_SHOULDER, _DPAD_LEFT
     bool armed_ = false;
     bool blocking_ = false;
     ULONGLONG closedAt_ = 0;  // last time the wheel was open; 0: the stick is the game's
@@ -2952,7 +1609,8 @@ void scriptMain() {
                 touched = -1;
                 aimed = false;
                 if ((current == podStation() && page(true)) || page(false)) {
-                    g_scrolled = g_spaces = g_shifts = g_ctrls = 0;
+                    g_scrolled = 0;
+                    for (auto& p : g_podPresses) p = 0;
                     g_clicks[0] = g_clicks[1] = 0;
                     g_scroll = g_on[kOnDemand] && podsOk();
                     g_dx = 0;
@@ -2978,7 +1636,7 @@ void scriptMain() {
             const int turn = g_scrolled.exchange(0);
             if (turn > 0 && !pods) page(true);
             else if (turn < 0 && pods) page(false);
-            else if (combo.pressed & PadCombo::kSection) page(!pods);
+            else if (combo.pressed & g_pad.page) page(!pods);
             float dx = static_cast<float>(g_dx.exchange(0)), dy = static_cast<float>(g_dy.exchange(0));
             px += dx * g_mouseScale;
             py += dy * g_mouseScale;
@@ -3002,11 +1660,16 @@ void scriptMain() {
             }
             if (pods) {
                 // those held since before the page came up; keyProc keeps new presses
-                for (int vk : {VK_SPACE, VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL}) blockGameKey(vk);
+                for (int k = 0; k < kPodKeys; ++k) {
+                    const int vk = g_podVk[k];
+                    blockGameKey(vk);
+                    if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU)
+                        for (int side = 0; side < 2; ++side) blockGameKey((vk == VK_SHIFT ? VK_LSHIFT : vk == VK_CONTROL ? VK_LCONTROL : VK_LMENU) + side);
+                }
                 const int show = slots[sel].show;
-                const bool next = g_spaces.exchange(0) > 0 || (combo.pressed & PadCombo::kNext);
-                const bool play = g_shifts.exchange(0) > 0 || (combo.pressed & PadCombo::kPlay);
-                const bool back = g_ctrls.exchange(0) > 0;
+                const bool next = g_podPresses[kNextKey].exchange(0) > 0 || (combo.pressed & g_pad.next);
+                const bool play = g_podPresses[kPlayKey].exchange(0) > 0 || (combo.pressed & g_pad.play);
+                const bool back = g_podPresses[kPrevKey].exchange(0) > 0 || (combo.pressed & g_pad.prev);
                 if (next != back && show >= 0) {
                     const std::vector<int> all = podEpisodes(show);
                     const size_t n = all.size(), at = std::find(all.begin(), all.end(), g_podPick[show]) - all.begin();
@@ -3027,8 +1690,9 @@ void scriptMain() {
                 }
                 for (int b = 0; b < 2; ++b) {  // left button or A: ahead; right button or B: back
                     const ULONGLONG now = GetTickCount64();
-                    const bool press = g_clicks[b].exchange(0) > 0 || (combo.pressed & (b ? PadCombo::kBack : PadCombo::kAhead));
-                    const bool hold = g_button[b].load() || (combo.held && combo.pad.buttons & (b ? PadCombo::kBack : PadCombo::kAhead));
+                    const WORD button = b ? g_pad.back : g_pad.ahead;
+                    const bool press = g_clicks[b].exchange(0) > 0 || (combo.pressed & button);
+                    const bool hold = g_button[b].load() || (combo.held && combo.pad.buttons & button);
                     if (ep < 0 || !(press || (hold && now >= skipAt[b]))) continue;
                     skipAt[b] = now + (press ? 500 : 250);
                     podSkip(ep, b ? -g_num[kSkip] : g_num[kSkip]);
@@ -3067,16 +1731,6 @@ void scriptMain() {
             }
         }
         filterScreen(open && g_on[kFilter]);
-        traceTick();
-        scanTick();
-        solveTick();
-        solve5Tick();
-        solve6Tick();
-        watch7Tick();
-        text8Tick();
-        songs9Tick();
-        watch10Tick();
-        refs11Tick();
         WAIT(0);
     }
 }

@@ -56,11 +56,28 @@ const Switch kSwitch[kSwitches] = {
     {"ArtistCase", kText, "caps", "normal", true, "Artist in Caps", "On: ARTIST. Off: Artist."},
     {"ArtistFirst", kText, "yes", "no", false, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
     {"TextOutline", kText, "yes", "no", true, "Text Outline", "The black outline around the text"},
-    {"PadCombo", kWheel, "yes", "no", true, "Controller: LB + D-pad Left", "Hold LB, then D-pad Left, to open the wheel"},
+    {"PadCombo", kWheel, "yes", "no", true, "Controller Combo", "Hold LB, then D-pad Left (or the buttons chosen under Controller Combo) to open the wheel"},
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
     {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},
     {"ShowControls", kWheel, "yes", "no", true, "Show Podcast Controls", "The buttons listed on the podcast page"},
     {"QuickTap", kWheel, "yes", "no", true, "Quick Tap: Last Station", "Tap the wheel key to go back to the station before this one"},
     {"RememberPodcasts", kWheel, "yes", "no", true, "Remember Podcasts", "Keep your place in each episode after the game is closed"},
+};
+
+// What a saved look (mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
+inline bool lookSwitch(int i) { return kSwitch[i].page != kWheel || i == kFilter; }
+inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
+const char* const kLookText[] = {"RingColor", "TextColor", "Font"};  // the other look settings, with their defaults:
+const char* const kLookTextDef[] = {"blue", "white", "game"};
+
+// After GTA V's radio wheel, as near as these settings get. Anything left out keeps its default.
+const char* const kGtaVLook[][2] = {
+    {"LogoShape", "round"},   {"LogoColor", "color"},     {"UnselectedOpacity", "75"}, {"SelectedOpacity", "100"},
+    {"UnselectedSize", "100"}, {"SelectedSize", "110"},    {"RingThickness", "75"},     {"RingColor", "white"},
+    {"TextColor", "white"},   {"Font", "game"},           {"ShowStation", "yes"},      {"ShowTitle", "yes"},
+    {"ShowArtist", "yes"},    {"StationCase", "normal"},  {"TitleCase", "normal"},     {"ArtistCase", "normal"},
+    {"ArtistFirst", "yes"},   {"TextOutline", "yes"},     {"TextSize", "100"},         {"TextSpacing", "100"},
+    {"TextOpacity", "100"},   {"WheelSize", "100"},       {"WheelX", "50"},            {"WheelY", "50"},
+    {"BackgroundDim", "40"},  {"FadeTime", "100"},        {"Filter", "yes"},           {"FilterStrength", "100"},
 };
