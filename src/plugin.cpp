@@ -1229,6 +1229,28 @@ uint32_t ringRgb(const Slot& s) {
     return known[s.file] = rgb;
 }
 
+// ViceHook decodes an image when it is first drawn and keeps the last 64 decoded, Kerosene's and other plugins' among
+// them, so opening the wheel could stall while two dozen logos were read again. This has the logos decoded ahead, on
+// ViceHook's worker thread (preloadTextures, ViceHook 0.11 or so and later; without it nothing changes). Called now
+// and then while the wheel is closed: what is decoded already costs nothing.
+void warmLogos() {
+    static const auto preload = reinterpret_cast<void (*)(const int*, int)>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "preloadTextures"));
+    static bool told = false;
+    if (!told) {
+        told = true;
+        logf(preload ? "logos are decoded ahead of the wheel opening" : "this ViceHook.dll has no preloadTextures: the logos are decoded when the wheel opens");
+    }
+    if (!preload) return;
+    const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+    if (count <= 0 || count >= 64) return;
+    std::vector<int> ids{g_texBadge, g_texOff, g_texStar, g_ringLogo ? -1 : ringTexture(g_on[kRound], g_ringRgb)};
+    for (int i = 0; i < count; ++i) ids.push_back(logoFile(stationFile(i)));
+    if (g_on[kOnDemand])
+        for (int i = 0; i < kShows; ++i) ids.push_back(logoFile(showFile(i)));
+    ids.erase(std::remove_if(ids.begin(), ids.end(), [](int id) { return id < 0; }), ids.end());
+    if (!ids.empty()) preload(ids.data(), static_cast<int>(ids.size()));
+}
+
 // One line of text, its capitals centred on (x, y): in the chosen font, in the game's, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
 void wheelText(const std::string& t, float x, float y, float size, float room, float opacity) {
@@ -1794,6 +1816,11 @@ void scriptMain() {
         combo.tick(open, pods);
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
+        static ULONGLONG warmAt = 0;
+        if (!open && GetTickCount64() >= warmAt) {
+            warmAt = GetTickCount64() + 2000;
+            warmLogos();
+        }
         // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
         const bool keroMenu = g_keroMenu.load(), preview = keroMenu && g_keroPreview.load();
         bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
