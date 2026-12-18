@@ -37,7 +37,31 @@ HASH = {
 }
 N = 160
 FIT = 0.80  # the square logo's side on the round badge
-FITS = {"Thrillbilly": 0.96}  # busy up to its edges, with nothing in its corners
+FITS = {
+    "Thrillbilly": 0.96,  # busy up to its edges, with nothing in its corners
+    "AfroBank": 0.76,  # its art reaches the corners of the square
+    "BackCountry": 0.76,
+    "Stockyard": 0.88,
+}
+# Art that looks off centre on a round badge though it is centred in its square, moved right and down by these
+# fractions of the badge: the guitar's body is all on the left, and the map sits in a corner, close to the rim.
+SHIFTS = {"BackCountry": (0.035, 0.01), "AfroBank": (-0.02, -0.03)}
+# A pattern for a background: mirrored on to the rim, where carrying the edge colours on would smear it.
+MIRRORED = {"Stockyard"}
+
+
+def badge(cut, name, size, circle):
+    """The round badge of `size` pixels: cut(n) gives the square logo at n pixels."""
+    n = round(size * FITS.get(name, FIT) / 2) * 2
+    pad = (size - n) // 2 + 2
+    art = np.asarray(cut(n))[2:-2, 2:-2]
+    dx, dy = (round(size * v) for v in SHIFTS.get(name, (0, 0)))
+    room = pad + max(abs(dx), abs(dy))
+    wide = np.pad(art, ((room, room), (room, room), (0, 0)), "symmetric" if name in MIRRORED else "edge")
+    at = room - pad
+    out = Image.fromarray(np.ascontiguousarray(wide[at - dy : at - dy + size, at - dx : at - dx + size]))
+    out.putalpha(circle)
+    return out
 
 
 def mask(draw):
@@ -64,11 +88,7 @@ def main(out, shots):
             tile = cut(N)
             tile.putalpha(square)
             tile.save(os.path.join(out, "square", file))
-            n = round(N * FITS.get(name, FIT) / 2) * 2
-            pad = (N - n) // 2 + 2
-            badge = Image.fromarray(np.pad(np.asarray(cut(n))[2:-2, 2:-2], ((pad, pad), (pad, pad), (0, 0)), "edge"))
-            badge.putalpha(circle)
-            badge.save(os.path.join(out, "round", file))
+            badge(cut, name, N, circle).save(os.path.join(out, "round", file))
 
 
 if __name__ == "__main__":
