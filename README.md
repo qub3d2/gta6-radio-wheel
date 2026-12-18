@@ -185,6 +185,14 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 | `RingColor` | `blue` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `logo` | Color of the ring around the selected station. `logo`: the main color of that station's logo |
 | `RingThickness` | 100 | 0 to 300 | How thick the ring is. 0: no ring |
 
+With `RingColor=logo`, a station can have a color of its own. Add a `[RingColors]` section to `RadioWheel.ini` with the station's name as the wheel shows it:
+
+```ini
+[RingColors]
+AfroBank FM=green
+Vice City FM=FF5FA8
+```
+
 ### Text
 
 | Setting | Default | Values | What it does |

@@ -1234,8 +1234,11 @@ uint32_t iniColor(const char* key, const char* name, uint32_t def) {
     return rgb;
 }
 
+std::map<std::string, uint32_t> g_ringKnown;  // ringRgb's, by logo file; emptied when the ini changes
+
 // Read at the start and whenever RadioWheel.ini changes.
 void loadLook() {
+    g_ringKnown.clear();
     for (int i = 0; i < kSwitches; ++i) {
         const Switch& w = kSwitch[i];
         const std::string v = iniGet("RadioWheel", w.key, "");
@@ -1292,15 +1295,20 @@ std::string showFile(int show) { return "pod_" + std::to_string(kShowNumber[show
 
 // The ring's colour on this slot. With RingColor=logo that of its logo, in black and white looks too; RingColor's
 // default where there is no logo.
+// A station can have its own under [RingColors] in the ini, by the name the wheel shows: Afro Bank FM=green.
 uint32_t ringRgb(const Slot& s) {
     if (!g_ringLogo) return g_ringRgb;
     if (s.station == kOff) return 0xFFFFFF;
-    static std::map<std::string, uint32_t> known;
-    const auto k = known.find(s.file);
-    if (k != known.end()) return k->second;
+    const auto k = g_ringKnown.find(s.file);
+    if (k != g_ringKnown.end()) return k->second;
     uint32_t rgb = g_ringRgb;
+    const std::string own = iniGet("RingColors", s.label.c_str(), "");
+    if (!own.empty() && ringColor(own, &rgb)) return g_ringKnown[s.file] = rgb;
+    if (!own.empty()) logf("[RingColors] %s=%s is neither a colour name nor RRGGBB", s.label.c_str(), own.c_str());
+    // Afro Bank FM: the green of its map, which the white and grey around it outweigh
+    if (_stricmp(s.file.c_str(), "f3992334.png") == 0) return g_ringKnown[s.file] = 0x399B48;
     if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + s.file, &rgb)) mainColor(g_dir + "RadioWheel\\logos\\square\\" + s.file, &rgb);
-    return known[s.file] = rgb;
+    return g_ringKnown[s.file] = rgb;
 }
 
 // ViceHook decodes an image when it is first drawn and keeps the last 64 decoded, Kerosene's and other plugins' among
