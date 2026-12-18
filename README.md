@@ -1,5 +1,7 @@
 # Radio Wheel for GTA VI
 
+![Radio Wheel: every station on one ring, for GTA VI](docs/images/header.png)
+
 A round, GTA V-style radio station selector for GTA VI on PC. Hold a key, point at a station, let go.
 
 It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1**, developed on [vodka](https://github.com/skuza-oss/vodka). It also adds its settings to [Kerosene](https://github.com/ACDevkit/Kerosene)'s menu.
