@@ -76,7 +76,44 @@ std::string g_podKeyName[kPodKeys] = {"SPACE", "CTRL", "SHIFT"};
 
 // Marks for the icons in a hint line (hints.h); empty for a key or button that isn't set.
 std::string keyIcon(const std::string& name) { return name.empty() ? "" : "{k:" + name + "}"; }
-std::string padIcon(const std::string& name) { return name.empty() ? "" : "{p:" + name + "}"; }
+// The controller's prompts. PadStyle: auto (what Kerosene says the pad is, else a Sony pad plugged in), xbox, playstation.
+int g_padStyle = 0;
+std::atomic<int> g_keroPadKind{0};  // kerosene.h: 1 Xbox, 2 PlayStation, 0 not known
+std::atomic<bool> g_psPad{false};
+bool sonyPadHere() {  // a DualSense or DualShock among the HID devices
+    UINT n = 0;
+    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || !n) return false;
+    std::vector<RAWINPUTDEVICELIST> list(n);
+    const UINT got = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
+    if (got == static_cast<UINT>(-1)) return false;
+    for (UINT i = 0; i < got; ++i) {
+        if (list[i].dwType != RIM_TYPEHID) continue;
+        char name[512] = {};
+        UINT size = sizeof name - 1;
+        if (GetRawInputDeviceInfoA(list[i].hDevice, RIDI_DEVICENAME, name, &size) == static_cast<UINT>(-1)) continue;
+        _strupr_s(name);
+        if (strstr(name, "VID_054C") || strstr(name, "VID&0002054C")) return true;  // USB, Bluetooth
+    }
+    return false;
+}
+void padStyleTick() {
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 3000;
+    const int kero = g_keroPadKind.load();
+    g_psPad = g_padStyle == 2 || (g_padStyle == 0 && (kero ? kero == 2 : sonyPadHere()));
+}
+std::string padIcon(const std::string& name) {
+    if (name.empty()) return "";
+    if (g_psPad.load()) {
+        static const char* const ps[][2] = {{"A", "Cross"}, {"B", "Circle"}, {"X", "Square"}, {"Y", "Triangle"}, {"LB", "L1"}, {"RB", "R1"}, {"LT", "L2"},
+                                            {"RT", "R2"},   {"LS", "L3"},    {"RS", "R3"},    {"Back", "Create"}, {"Start", "Options"}};
+        for (auto& p : ps)
+            if (_stricmp(name.c_str(), p[0]) == 0) return std::string("{p:") + p[1] + "}";
+    }
+    return "{p:" + name + "}";
+}
 std::string mouseIcon(char which) { return std::string("{m:") + which + "}"; }
 // A key or a combination of them as another mod's ini names it: LB+RIGHT
 std::string comboIcons(bool pad, const std::string& v) {
@@ -95,7 +132,8 @@ struct PadKeys {
     WORD hold = 0x0100, press = 0x0004;  // LB, then D-pad Left
     WORD next = 0x8000, prev = 0x0200, play = 0x4000, back = 0x2000, ahead = 0x1000, page = 0x0080;  // Y RB X B A RS
     WORD star = 0x8000, move = 0x4000;  // on the radio pages: Y X
-    std::string starName = "Y", moveName = "X";
+    WORD power = 0x2000;  // on the radio pages: the radio on or off, B
+    std::string starName = "Y", moveName = "X", powerName = "B";
     std::string name[8] = {"LB", "Left", "Y", "RB", "X", "B", "A", "RS"};
 } g_pad;
 std::atomic<bool> g_editing{false};  // a radio page is up and can be edited: the two mouse buttons are ours
@@ -197,8 +235,8 @@ void loadKeys() {
     g_pad = ok ? pad : PadKeys{};
     // Those of the radio pages can be the same as On Demand's, but not as the combo's or the page button.
     WORD taken = g_pad.hold | g_pad.press | g_pad.page;
-    static const char* const editKeys[2][2] = {{"PadFavorite", "Y"}, {"PadMove", "X"}};
-    for (int i = 0; i < 2; ++i) {
+    static const char* const editKeys[3][2] = {{"PadFavorite", "Y"}, {"PadMove", "X"}, {"PadPower", "B"}};
+    for (int i = 0; i < 3; ++i) {
         std::string v = iniGet("RadioWheel", editKeys[i][0], "");
         if (v.empty()) iniSet("RadioWheel", editKeys[i][0], (v = editKeys[i][1]).c_str());
         WORD b = padFromName(v);
@@ -207,8 +245,8 @@ void loadKeys() {
             b = 0;
         }
         taken |= b;
-        (i ? g_pad.move : g_pad.star) = b;
-        (i ? g_pad.moveName : g_pad.starName) = b ? v : "";
+        (i == 2 ? g_pad.power : i ? g_pad.move : g_pad.star) = b;
+        (i == 2 ? g_pad.powerName : i ? g_pad.moveName : g_pad.starName) = b ? v : "";
     }
     static const char* const podKeys[kPodKeys][2] = {{"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"}};
     int vk[kPodKeys];
@@ -1025,6 +1063,12 @@ PodNow podNow() {
     const uint32_t sound = static_cast<uint32_t>(vh::invoke<int>(0x82C12348BE8EF532ull, static_cast<int>(kPodStation)));
     for (int i = 0; sound && i < kEpisodes; ++i)
         if (kEpisode[i].sound == sound) p.ep = i;
+    static uint32_t unknown = 0;  // something the game added later, or another build's: said once, to add it to ondemand.h
+    if (sound && p.ep < 0 && sound != unknown) {
+        unknown = sound;
+        const Song& now = songOn(podStation());
+        logf("On Demand plays something the wheel doesn't know: track %08X (\"%s\" / \"%s\"). Please report this line", sound, now.title.c_str(), now.artist.c_str());
+    }
     p.playing = heardStation() == podStation();
     if (p.ep >= 0) {
         p.at = vh::invoke<float>(0x9F04FC8DDB7DC4CAull, static_cast<int>(kPodStation));
@@ -1260,6 +1304,8 @@ void loadLook() {
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
     g_textRgb = iniColor("TextColor", "white", 0xFFFFFF);
     {
+        const std::string style = iniGet("RadioWheel", "PadStyle", "auto");
+        g_padStyle = _stricmp(style.c_str(), "xbox") == 0 ? 1 : _stricmp(style.c_str(), "playstation") == 0 || _stricmp(style.c_str(), "ps") == 0 ? 2 : 0;
         const std::string a = iniGet("RadioWheel", "ControlsAlign", "right");
         g_hintAlign = _stricmp(a.c_str(), "left") == 0 ? -1 : _stricmp(a.c_str(), "center") == 0 || _stricmp(a.c_str(), "centre") == 0 ? 0 : 1;
     }
@@ -1737,6 +1783,7 @@ public:
         if (!block && !told) logf("this ViceHook.dll has no blockGamePad: the controller combo is off");
         told = true;
         if (!getPadState(&pad)) pad = {};
+        padStyleTick();
         const bool lb = pad.buttons & g_pad.hold, left = pad.buttons & g_pad.press;
         const ULONGLONG now = GetTickCount64();
         if (!lb) armed_ = false;
@@ -1744,7 +1791,7 @@ public:
         const bool usable = block && g_on[kPadCombo];
         held = usable && armed_ && left;
         const WORD podButtons = g_pad.page | g_pad.play | g_pad.next | g_pad.prev | g_pad.back | g_pad.ahead;
-        const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page | (g_on[kEdit] ? g_pad.star | g_pad.move : 0) : 0;
+        const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page | g_pad.power | (g_on[kEdit] ? g_pad.star | g_pad.move : 0) : 0;
         pressed = block ? pad.buttons & ~last_ & mine : 0;
         last_ = pad.buttons;
         if (!block) return;
@@ -1948,7 +1995,7 @@ void scriptMain() {
         // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
         static bool power = false, spent = false;
         if (spent && !want) spent = false;
-        if (open && !pods && !carried && g_power.exchange(0) > 0) power = spent = true;
+        if (open && !pods && !carried && (g_power.exchange(0) > 0 || (combo.held && (combo.pressed & g_pad.power)))) power = spent = true;
         if (!open) g_power = 0;
         if (spent) want = false;
         if (!open && want) {
@@ -2133,7 +2180,8 @@ void scriptMain() {
                     if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": On Demand";
                 }
                 if (!l.empty()) hints.push_back(l);
-                if (!pods && !carried && !pad) hints.push_back(mouseIcon('M') + (current == kOff ? ": Radio On" : ": Radio Off"));
+                const std::string onOff = pad ? padIcon(g_pad.powerName) : mouseIcon('M');
+                if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + (current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);

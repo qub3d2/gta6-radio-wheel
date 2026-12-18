@@ -78,6 +78,7 @@ inline char padShape(const std::wstring& name, std::wstring* label) {
     const std::wstring n = upperW(name);
     *label = name;
     if (n == L"A" || n == L"B" || n == L"X" || n == L"Y") return 'f';
+    if (n == L"CROSS" || n == L"CIRCLE" || n == L"SQUARE" || n == L"TRIANGLE") return 'g';  // a PlayStation face button
     if (n == L"LS" || n == L"RS" || n == L"L3" || n == L"R3") {
         *label = n.substr(0, 1);
         return 's';
@@ -92,6 +93,9 @@ inline char padShape(const std::wstring& name, std::wstring* label) {
     if (n == L"LB" || n == L"RB" || n == L"LT" || n == L"RT" || n == L"L1" || n == L"R1" || n == L"L2" || n == L"R2") return 'b';
     return 'k';
 }
+
+// A cap's letters are two thirds of the text's size; a lone , . - = and the like is drawn at full size to be read.
+inline float capScale(const std::wstring& label) { return label.size() == 1 && iswpunct(label[0]) ? 1.2f : 0.66f; }
 
 inline void roundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r) {
     r = (std::min)(r, (std::min)(w, h) / 2);
@@ -115,7 +119,7 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
     char name[96];
-    snprintf(name, sizeof name, "text\\hint_%016llx_%d_%d_%06X%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
+    snprintf(name, sizeof name, "text\\hint2_%016llx_%d_%d_%06X%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
              outline ? "" : "n", font.tag.c_str());
     if (pngSize(dir + name, &r.w, &r.h)) {
         r.path = dir + name;
@@ -163,11 +167,11 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                         const char shape = p.kind == 'p' ? hint::padShape(p.text, &label) : p.kind;
                         if (shape == 'm') {
                             p.w = H * 0.72f;
-                        } else if (shape == 'f' || shape == 's' || shape == 'd') {
+                        } else if (shape == 'f' || shape == 'g' || shape == 's' || shape == 'd') {
                             p.w = H;
                         } else {
                             GraphicsPath probe;
-                            lay(probe, p.kind == 'k' ? p.text : label, size * 0.66f, &box);
+                            lay(probe, p.kind == 'k' ? p.text : label, size * hint::capScale(p.kind == 'k' ? p.text : label), &box);
                             p.w = (std::max)(H, box.Width + size * 0.6f);
                         }
                     }
@@ -280,6 +284,33 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                             SolidBrush tone(l == L'A' ? Color(255, 107, 201, 60) : l == L'B' ? Color(255, 240, 80, 62) :
                                             l == L'X' ? Color(255, 62, 150, 245) : Color(255, 246, 200, 30));
                             label(std::wstring(1, l), cx, size * 0.74f, tone);
+                        } else if (kind == 'g') {
+                            // a PlayStation face button: dark, its shape in the button's colour
+                            GraphicsPath c;
+                            c.AddEllipse(x, top, H, H);
+                            if (outline) g.DrawPath(&pen, &c);
+                            SolidBrush dark(Color(255, 28, 28, 30));
+                            g.FillPath(&dark, &c);
+                            Pen ring(fg, (std::max)(size * 0.06f, 1.0f));
+                            g.DrawPath(&ring, &c);
+                            const wchar_t l = static_cast<wchar_t>(towupper(text[1]));  // cRoss cIrcle sQuare tRiangle
+                            const float cy = top + H / 2, a = H * 0.22f;
+                            Pen ink(l == L'R' && towupper(text[0]) == L'C' ? Color(255, 124, 178, 232) : l == L'I' ? Color(255, 255, 102, 102) :
+                                    l == L'Q' ? Color(255, 255, 130, 240) : Color(255, 64, 226, 160), (std::max)(size * 0.1f, 1.5f));
+                            ink.SetLineJoin(LineJoinRound);
+                            ink.SetStartCap(LineCapRound);
+                            ink.SetEndCap(LineCapRound);
+                            if (l == L'I') {
+                                g.DrawEllipse(&ink, cx - a, cy - a, a * 2, a * 2);
+                            } else if (l == L'Q') {
+                                g.DrawRectangle(&ink, cx - a * 0.9f, cy - a * 0.9f, a * 1.8f, a * 1.8f);
+                            } else if (towupper(text[0]) == L'C') {
+                                g.DrawLine(&ink, cx - a * 0.85f, cy - a * 0.85f, cx + a * 0.85f, cy + a * 0.85f);
+                                g.DrawLine(&ink, cx - a * 0.85f, cy + a * 0.85f, cx + a * 0.85f, cy - a * 0.85f);
+                            } else {
+                                const PointF tri[3] = {PointF(cx, cy - a * 1.1f), PointF(cx + a * 1.1f, cy + a * 0.8f), PointF(cx - a * 1.1f, cy + a * 0.8f)};
+                                g.DrawPolygon(&ink, tri, 3);
+                            }
                         } else if (kind == 's') {
                             // a stick: a ring, the stick's letter on its cap
                             GraphicsPath outer, cap;
@@ -312,7 +343,7 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                             GraphicsPath cap;
                             hint::roundRect(cap, x, top, p.w, H, kind == 'b' ? H * 0.45f : H * 0.22f);
                             shape(cap, fill);
-                            label(text, cx, size * 0.66f, back);
+                            label(text, cx, size * hint::capScale(text), back);
                         }
                         x += p.w;
                     }

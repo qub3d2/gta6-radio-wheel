@@ -45,7 +45,7 @@ const char* const kPadKeys[][2] = {{"PadComboHold", "LB"},   {"PadComboPress", "
                                    {"PadPrevEpisode", "RB"}, {"PadPlayPause", "X"},     {"PadSkipBack", "B"},
                                    {"PadSkipAhead", "A"},    {"PadPage", "RS"},         {"KeyNextEpisode", "Space"},
                                    {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"},
-                                   {"PadFavorite", "Y"},     {"PadMove", "X"}};
+                                   {"PadFavorite", "Y"},     {"PadMove", "X"}, {"PadPower", "B"}};
 
 std::string get(const char* key, const char* def) {
     char b[64];
@@ -74,6 +74,12 @@ void onRingLogo(uintptr_t) {
 }
 void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
 void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
+void onPadStyle(uintptr_t i) {
+    std::string a = kPadStyles[i];
+    for (char& ch : a) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    set("PadStyle", a);
+    g_api->notify("Radio Wheel", "Controller Buttons", kPadStyles[i]);
+}
 void onAlign(uintptr_t i) {
     std::string a = kAligns[i];
     a[0] = static_cast<char>(a[0] + 32);
@@ -88,6 +94,7 @@ void onReset(uintptr_t) {
     set("RingColor", "blue");
     set("TextColor", "white");
     set("ControlsAlign", "right");
+    set("PadStyle", "auto");
     set("Font", "game");
     set("MouseScale", "1.0");
     set("Key", "Z");
@@ -329,6 +336,9 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     if (uint32_t aligns = api->register_child_submenu(pages[kText], "Controls Position", "Where the lines of controls go"))
         for (uintptr_t i = 0; i < 3; ++i)
             api->add_action(aligns, kAligns[i], i == 1 ? "Centered under the wheel" : "In that bottom corner of the screen", onAlign, i);
+    if (uint32_t styles = api->register_child_submenu(pages[kText], "Controller Buttons", "Xbox or PlayStation buttons in the controls"))
+        for (uintptr_t i = 0; i < 3; ++i)
+            api->add_action(styles, kPadStyles[i], i ? "Always show these buttons" : "Go by the controller that is plugged in", onPadStyle, i);
     if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Combo", "Hold the first button, then press the second"))
         for (uintptr_t i = 0; i < sizeof kCombos / sizeof *kCombos; ++i)
             api->add_action(combos, (std::string(kCombos[i][0]) + " + " + kCombos[i][1]).c_str(), "Use this combo", onCombo, i);

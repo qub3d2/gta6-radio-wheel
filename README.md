@@ -12,12 +12,12 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
-- **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
-- **Song progress.** A seek bar under the song for game stations and Custom, with the time into the song and its length.
+- **On Demand page** for podcasts and the album The Sniper of La Perle: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
+- **Song progress.** A seek bar under the song for game stations and Custom, with the time into the song and its length. On stations that play one long mix (Worldwide FM, The Vault Radio) the bar is for the song in the mix.
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
-- **Radio on with the engine off.** A middle click on the wheel turns the radio on or off, also in a car that isn't running.
-- **Controls on screen**, with the keys, mouse buttons and controller buttons drawn as icons.
+- **Radio on with the engine off.** A middle click on the wheel, or B on a controller, turns the radio on or off, also in a car that isn't running.
+- **Controls on screen**, with the keys, mouse buttons and controller buttons drawn as icons: Xbox or PlayStation buttons, to match your controller.
 - **In vehicles and on foot**, while you listen on headphones.
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
@@ -61,7 +61,7 @@ The Thrillbilly and black and white screenshots were taken during development, s
 | Favorites / Radio / On Demand | Mouse wheel | Click the right stick |
 | Add or remove a favorite | Left mouse button | Y |
 | Move a station | Hold the right mouse button and move | Hold X and move the stick |
-| Radio on or off, also with the engine off | Middle mouse button | |
+| Radio on or off, also with the engine off | Middle mouse button | B |
 | Next episode | Space | Y |
 | Previous episode | Ctrl | RB |
 | Play or pause | Shift | X |
@@ -73,7 +73,7 @@ The last five rows apply to the On Demand page. Every key and button here can be
 
 - GTA VI, Xbox Series build 1.0.2.1. The plugin compares the game's code with that build before touching it. On another build, switching stations is off.
 - A compatibility layer that ViceHook runs on. Developed and tested on [vodka](https://github.com/skuza-oss/vodka) (v0.7.6 and v0.7.7 plus some extra pull requests). On larp and its other forks, VIctory, darner and the rest, nothing here is tied to vodka any more, but nobody has tried it yet: see [Other layers and Kerosene](#other-layers-and-kerosene).
-- [ViceHook](https://github.com/0x000NULL/vicehook) 0.10.0 or later. The one that comes with [Kerosene](https://github.com/ACDevkit/Kerosene) (0.13.0) works as it is.
+- [ViceHook](https://github.com/0x000NULL/vicehook) 0.10.0 or later. The one that comes with [Kerosene](https://github.com/ACDevkit/Kerosene) (0.13.0 to 0.13.5) works as it is.
 - Optional: [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
 - Optional: ViceHook built with [this patch](patches/vicehook-block-game-pad.patch), for the [controller](#controller).
 
@@ -139,7 +139,7 @@ python tools/cut_logos.py path/to/mods/RadioWheel/logos shot1.png=Circoloco,Coco
 **Podcast logos:** the same, with the game's On Demand list and [cut_podcasts.py](tools/cut_podcasts.py). Then make the black and white sets:
 
 ```
-python tools/cut_podcasts.py path/to/mods/RadioWheel/logos shot2.png=DrunkKings,FinalAct,-,SafeTrap,VCTrueStories
+python tools/cut_podcasts.py path/to/mods/RadioWheel/logos shot2.png=DrunkKings,FinalAct,SniperOfLaPerle,FuckMarryMurder,SafeTrap
 python tools/grey_logos.py path/to/mods/RadioWheel/logos
 ```
 
@@ -200,6 +200,7 @@ Vice City FM=FF5FA8
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
+| `PadStyle` | `auto` | `auto`, `xbox`, `playstation` | The controller buttons drawn in the controls. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
@@ -230,6 +231,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `PadPage` | `RS` | A controller button | Radio / On Demand / Favorites |
 | `PadFavorite` | `Y` | A controller button, or `none` | Radio pages: add or remove a favorite |
 | `PadMove` | `X` | A controller button, or `none` | Radio pages: hold to move a station |
+| `PadPower` | `B` | A controller button, or `none` | Radio pages: the radio on or off |
 | `PadNextEpisode` | `Y` | A controller button, or `none` | On Demand: next episode |
 | `PadPrevEpisode` | `RB` | A controller button, or `none` | On Demand: previous episode |
 | `PadPlayPause` | `X` | A controller button, or `none` | On Demand: play or pause |
@@ -255,7 +257,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `FilterStrength` | 100 | 10 to 100 | How strong the screen filter is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
-Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite` and `PadMove` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
+Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite`, `PadMove` and `PadPower` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
 
 To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
 
@@ -285,7 +287,9 @@ Look in `RadioWheel.log`, next to the plugin, first.
 
 **Songs and podcasts**
 
-- [ ] Optional seek bar for songs on normal radio stations
+- [x] Seek bar for songs on normal radio stations
+- [x] A bar for each song on stations that play one long mix (Worldwide FM, The Vault Radio)
+- [x] Albums on the On Demand page (The Sniper of La Perle)
 - [ ] Skip to the next or previous song, on stations where the game allows it
 
 **Controls**
@@ -295,6 +299,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [x] Choose your own controller combo and On Demand keys
 - [ ] Radio volume on the wheel
 - [x] Icons for the controls on the wheel (left mouse button for favorites, scroll wheel for Radio and On Demand)
+- [x] Radio on or off on the controller
+- [x] PlayStation button icons
 
 **Look**
 

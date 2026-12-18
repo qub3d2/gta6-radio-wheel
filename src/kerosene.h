@@ -10,11 +10,11 @@ std::atomic<bool> g_keroPreview{false};  // ... and the wheel is shown beside it
 
 namespace kero {
 
-const char kVersion[] = "0.11.0";
+const char kVersion[] = "0.11.1";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and looks pages are to be listed again
 
@@ -27,7 +27,7 @@ const char* const kComboNames[] = {"LB + Left", "LB + Right", "LB + Down", "LB +
 const char* const kPadKeys[][2] = {{"PadComboHold", "LB"}, {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"}, {"PadPrevEpisode", "RB"},
                                    {"PadPlayPause", "X"},  {"PadSkipBack", "B"},      {"PadSkipAhead", "A"},   {"PadPage", "RS"},
                                    {"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"},
-                                   {"PadFavorite", "Y"},   {"PadMove", "X"}};
+                                   {"PadFavorite", "Y"},   {"PadMove", "X"}, {"PadPower", "B"}};
 // The game's own, some that come with Windows, and the files in RadioWheel\fonts.
 std::vector<std::string> fonts;
 std::vector<const char*> fontNames;
@@ -101,6 +101,7 @@ void refresh() {
     api->item_set_list(ctx, comboRow, comboNow());
     api->item_set_float(ctx, mouseRow, mouseNow());
     api->item_set_list(ctx, alignRow, indexOf(kAligns, get("ControlsAlign", "right"), 2));
+    api->item_set_list(ctx, padStyleRow, indexOf(kPadStyles, get("PadStyle", "auto"), 0));
 }
 
 void KEROSENE_CALL onSwitch(void* user, int32_t on) {
@@ -114,6 +115,7 @@ void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
 void KEROSENE_CALL onKey(void*, int32_t i) { set("Key", kKeys[i]); }
+void KEROSENE_CALL onPadStyle(void*, int32_t i) { set("PadStyle", lower(kPadStyles[i >= 0 && i < 3 ? i : 0])); }
 void KEROSENE_CALL onAlign(void*, int32_t i) { set("ControlsAlign", lower(kAligns[i >= 0 && i < 3 ? i : 2])); }
 void KEROSENE_CALL onCombo(void*, int32_t i) {
     set("PadComboHold", kCombos[i][0]);
@@ -133,6 +135,7 @@ void KEROSENE_CALL onResetJob(void*) {
     set("Font", "game");
     set("MouseScale", "1.0");
     set("ControlsAlign", "right");
+    set("PadStyle", "auto");
     set("Key", "Z");
     for (auto& k : kPadKeys) set(k[0], k[1]);
     refresh();
@@ -258,6 +261,10 @@ std::string filesNow() {
 }
 
 void KEROSENE_CALL onTick(void*, double) {
+    if (KEROSENE_API_HAS(api, pad_state) && api->pad_state) {  // which controller it is, for the wheel's prompts
+        KeroPadStateV1 pad = {sizeof pad};
+        g_keroPadKind = api->pad_state(ctx, &pad) == KEROSENE_OK && pad.connected ? (pad.kind == KEROSENE_PAD_KIND_PLAYSTATION ? 2 : 1) : 0;
+    }
     const bool open = KEROSENE_API_HAS(api, get_state) && (api->get_state(ctx) & KEROSENE_STATE_MENU_OPEN);
     if (open && !g_keroMenu && filesNow() != listedFrom) stale = true;  // changed on the wheel or by hand since
     g_keroMenu = open;
@@ -265,6 +272,9 @@ void KEROSENE_CALL onTick(void*, double) {
 }
 
 }  // namespace kero
+
+// What Kerosene's tools and its Workshop read from the file without running it: the same as kerosene_addon_info says.
+KEROSENE_ADDON_MANIFEST("io.github.qub3d2.radio-wheel", "Radio Wheel", "0.11.1", 0);
 
 extern "C" {
 KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* out) {
@@ -318,6 +328,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
     fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
     alignRow = a->add_list(c, pages[kText], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
+    padStyleRow = a->add_list(c, pages[kText], "Controller Buttons", "The buttons shown in the controls: Xbox or PlayStation. Auto goes by the controller in use.", kPadStyles, 3, indexOf(kPadStyles, get("PadStyle", "auto"), 0), onPadStyle, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
     comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
@@ -337,6 +348,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
 KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     g_keroMenu = false;
     g_keroPreview = false;
+    g_keroPadKind = 0;
     kero::api = nullptr;
 }
 }

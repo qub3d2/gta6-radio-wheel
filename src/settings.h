@@ -76,6 +76,7 @@ inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
 const char* const kAligns[] = {"Left", "Center", "Right"};
+const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation"};
 const char* const kLookText[] = {"RingColor", "TextColor", "Font"};  // the other look settings, with their defaults:
 const char* const kLookTextDef[] = {"blue", "white", "game"};
 
