@@ -283,7 +283,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [x] Previous episode on the controller
 - [x] Choose your own controller combo and On Demand keys
 - [ ] Radio volume on the wheel
-- [ ] Icons for the controls on the wheel (left mouse button for favorites, scroll wheel for Radio and On Demand)
+- [x] Icons for the controls on the wheel (left mouse button for favorites, scroll wheel for Radio and On Demand)
 
 **Look**
 

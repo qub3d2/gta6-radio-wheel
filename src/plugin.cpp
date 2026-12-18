@@ -25,6 +25,7 @@
 
 #include "camera.h"
 #include "gametext.h"
+#include "hints.h"
 #include "ondemand.h"
 #include "ring.h"
 #include "settings.h"
@@ -71,6 +72,23 @@ enum PodKey { kNextKey, kPrevKey, kPlayKey, kPodKeys };
 std::atomic<int> g_podVk[kPodKeys] = {VK_SPACE, VK_CONTROL, VK_SHIFT};
 std::atomic<int> g_podPresses[kPodKeys];
 std::string g_podKeyName[kPodKeys] = {"SPACE", "CTRL", "SHIFT"};
+
+// Marks for the icons in a hint line (hints.h); empty for a key or button that isn't set.
+std::string keyIcon(const std::string& name) { return name.empty() ? "" : "{k:" + name + "}"; }
+std::string padIcon(const std::string& name) { return name.empty() ? "" : "{p:" + name + "}"; }
+std::string mouseIcon(char which) { return std::string("{m:") + which + "}"; }
+// A key or a combination of them as another mod's ini names it: LB+RIGHT
+std::string comboIcons(bool pad, const std::string& v) {
+    std::string out;
+    for (size_t a = 0; a < v.size();) {
+        size_t b = v.find('+', a + 1);  // a lone + is a key
+        if (b == std::string::npos) b = v.size();
+        const std::string one = v.substr(a, b - a);
+        out += (out.empty() ? "" : " + ") + (pad ? padIcon(one) : keyIcon(one));
+        a = b + 1;
+    }
+    return out;
+}
 // The controller's buttons (XInput bits): the combo that opens the wheel, then those of the On Demand page
 struct PadKeys {
     WORD hold = 0x0100, press = 0x0004;  // LB, then D-pad Left
@@ -1301,9 +1319,10 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         const std::string dir = g_dir + "RadioWheel\\";
-        l.image = renderText(dir, g_font, t, em, most, g_textRgb, g_on[kTextOutline]);
+        const auto render = t.find('{') == std::string::npos ? renderText : renderHint;  // with icons in it (hints.h)
+        l.image = render(dir, g_font, t, em, most, g_textRgb, g_on[kTextOutline]);
         if (l.image.path.empty() && !g_font.tag.empty())  // a character the chosen font doesn't have
-            l.image = renderText(dir, gameFont(dir), t, em, most, g_textRgb, g_on[kTextOutline]);
+            l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, g_on[kTextOutline]);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
         l.tried = GetTickCount64();
     }
@@ -1312,15 +1331,16 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
                   l.image.w / W, l.image.h / H, opacity);
         return;
     }
-    const float wide = getTextWidth(t.c_str(), size) * W / H;
+    const std::string plain = plainHint(t);
+    const float wide = getTextWidth(plain.c_str(), size) * W / H;
     if (wide > room) size *= (std::max)(room / wide, 0.5f);
     y -= size * 0.67f;
     const bool dark = (g_textRgb >> 16 & 255) + (g_textRgb >> 8 & 255) + (g_textRgb & 255) < 200;
     const float o = 0.0013f;
     for (int k = 0; k < 4 && g_on[kTextOutline]; ++k)
-        drawText(t.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
+        drawText(plain.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
                  (dark ? 0xFFFFFF00 : 0) | static_cast<uint32_t>(0xB0 * opacity), 1);
-    drawText(t.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), 1);
+    drawText(plain.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), 1);
 }
 
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
@@ -1380,16 +1400,16 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         if (all.size() > 1) {
             size_t n = 0;
             while (n < all.size() && all[n] != ep) ++n;
-            const std::string& prev = pad ? g_pad.name[3] : g_podKeyName[kPrevKey];
-            const std::string& next = pad ? g_pad.name[2] : g_podKeyName[kNextKey];
+            const std::string prev = pad ? padIcon(g_pad.name[3]) : keyIcon(g_podKeyName[kPrevKey]);
+            const std::string next = pad ? padIcon(g_pad.name[2]) : keyIcon(g_podKeyName[kNextKey]);
             const std::string keys = prev.empty() ? next : next.empty() ? prev : prev + " / " + next;
             if (!keys.empty())
                 hints.push_back(keys + (prev.empty() ? ": Next Episode (" : next.empty() ? ": Previous Episode (" : ": Episode (") +
                                 std::to_string(n + 1) + " of " + std::to_string(all.size()) + ")");
         }
-        const std::string play = pad ? g_pad.name[4] : g_podKeyName[kPlayKey];
-        std::string skip = pad ? g_pad.name[5] + " / " + g_pad.name[6] : "RMB / LMB";
-        if (pad && (g_pad.name[5].empty() || g_pad.name[6].empty())) skip = g_pad.name[5] + g_pad.name[6];
+        const std::string play = pad ? padIcon(g_pad.name[4]) : keyIcon(g_podKeyName[kPlayKey]);
+        std::string skip = pad ? padIcon(g_pad.name[5]) + " / " + padIcon(g_pad.name[6]) : mouseIcon('R') + " / " + mouseIcon('L');
+        if (pad && (g_pad.name[5].empty() || g_pad.name[6].empty())) skip = padIcon(g_pad.name[5]) + padIcon(g_pad.name[6]);
         std::string line = play.empty() ? "" : play + (playing ? ": Pause" : ": Play");
         if (len > 0 && !skip.empty()) line += (line.empty() ? "" : "     ") + skip + ": Skip";
         if (!line.empty()) hints.push_back(line);
@@ -1453,11 +1473,12 @@ std::vector<std::string> customKeysNow(bool pad) {
     auto pair = [&](const char* a, const char* b, const char* what, std::vector<std::string>& out) {
         const std::string x = get((std::string(p) + a).c_str()), y = get((std::string(p) + b).c_str());
         if (x.empty() && y.empty()) return;
-        out.push_back((x.empty() ? y : y.empty() ? x : x + " / " + y) + ": " + what);
+        const std::string a2 = comboIcons(pad, x), b2 = comboIcons(pad, y);
+        out.push_back((x.empty() ? b2 : y.empty() ? a2 : a2 + " / " + b2) + ": " + what);
     };
     std::vector<std::string> parts;
     pair("prev_track", "next_track", "Song", parts);
-    if (const std::string k = get((std::string(p) + "pause").c_str()); !k.empty()) parts.push_back(k + ": Pause");
+    if (const std::string k = get((std::string(p) + "pause").c_str()); !k.empty()) parts.push_back(comboIcons(pad, k) + ": Pause");
     pair("prev_source", "next_source", "Source", parts);
     pair("vol_down", "vol_up", "Volume", parts);
     pair("scrub_back", "scrub_fwd", "Rewind / Forward", parts);
@@ -2020,7 +2041,7 @@ void scriptMain() {
             if (g_on[kHints]) {
                 const bool pad = combo.held, favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
                 if (!pods && g_on[kEdit] && slots[sel].id) {
-                    const std::string star = pad ? g_pad.starName : "LMB", move = pad ? g_pad.moveName : "RMB";
+                    const std::string star = pad ? padIcon(g_pad.starName) : mouseIcon('L'), move = pad ? padIcon(g_pad.moveName) : mouseIcon('R');
                     std::string l;
                     if (!star.empty() && !carried) l = star + (slots[sel].favorite ? ": Unfavorite" : ": Favorite");
                     if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? "Let Go of " + move + ": Drop" : "Hold " + move + ": Move");
@@ -2034,17 +2055,17 @@ void scriptMain() {
                     for (int k = 1; k < 3 && !carried; ++k) {
                         const int p = (pageNow + k) % 3;
                         if ((p == kFavoritesPage && !favs) || (p == kPodPage && !podsOn)) continue;
-                        l = g_pad.name[7] + ": " + names[p];
+                        l = padIcon(g_pad.name[7]) + ": " + names[p];
                         break;
                     }
                 } else if (!carried) {
-                    if (pageNow == kRadioPage && favs) l = "Scroll Up: Favorites";
-                    if (pageNow == kPodPage) l = "Scroll Up: All Stations";
-                    if (pageNow == kFavoritesPage) l = "Scroll Down: All Stations";
-                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + std::string("Scroll Down: On Demand");
+                    if (pageNow == kRadioPage && favs) l = mouseIcon('U') + ": Favorites";
+                    if (pageNow == kPodPage) l = mouseIcon('U') + ": All Stations";
+                    if (pageNow == kFavoritesPage) l = mouseIcon('D') + ": All Stations";
+                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": On Demand";
                 }
                 if (!l.empty()) hints.push_back(l);
-                if (!pods && !carried && !pad) hints.push_back(current == kOff ? "Middle Click: Radio On" : "Middle Click: Radio Off");
+                if (!pods && !carried && !pad) hints.push_back(mouseIcon('M') + (current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);
