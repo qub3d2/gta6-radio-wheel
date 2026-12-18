@@ -39,7 +39,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -1827,17 +1826,6 @@ void scriptMain() {
         return true;
     };
 
-    // Where a frame's time goes for the first two seconds after the wheel opens: logged when a frame is slow.
-    LARGE_INTEGER freq, mark, markNow;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&mark);
-    float part[6] = {};
-    auto lap = [&](int k) {
-        QueryPerformanceCounter(&markNow);
-        part[k] += (markNow.QuadPart - mark.QuadPart) * 1000.0f / freq.QuadPart;
-        mark = markNow;
-    };
-    int slowTold = 0;
     for (;;) {
         if (settingsChanged()) {
             const int key = g_key;
@@ -1859,40 +1847,6 @@ void scriptMain() {
         // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
         const bool keroMenu = g_keroMenu.load(), preview = keroMenu && g_keroPreview.load();
         bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
-        static ULONGLONG benchAt = GetTickCount64() + 5000;
-        if (benchAt && !open && GetTickCount64() > benchAt && AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS() > 0) {
-            benchAt = 0;
-            auto bench = [&](const char* name, const std::function<void()>& f) {
-                LARGE_INTEGER a, b;
-                QueryPerformanceCounter(&a);
-                for (int i = 0; i < 20; ++i) f();
-                QueryPerformanceCounter(&b);
-                logf("cost of %s: %.3f ms", name, (b.QuadPart - a.QuadPart) * 1000.0f / freq.QuadPart / 20);
-            };
-            bench("createTexture", [] { logoFile(stationFile(1)); });
-            bench("a native call", [] { AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS(); });
-            bench("station name hash", [] { AUDIO::GET_RADIO_STATION_NAME(1); });
-            bench("stationLabel", [] { stationLabel(1); });
-            bench("heardStation", [] { heardStation(); });
-            bench("podStation", [] { podStation(); });
-            bench("podNow", [] { podNow(); });
-            bench("podsOk", [] { podsOk(); });
-            bench("podEpisodes", [] { podEpisodes(0); });
-            bench("anyFavorite", [] { anyFavorite(); });
-            bench("wheelUsable", [] { wheelUsable(); });
-            bench("inRadioVehicle", [] { inRadioVehicle(); });
-            bench("onHeadphones", [] { onHeadphones(); });
-            bench("settingsChanged", [] { settingsChanged(); });
-            bench("stationsChanged", [] { stationsChanged(); });
-            bench("podTick", [] { podTick(); });
-            bench("heardTick", [] { heardTick(); });
-            bench("blockGameKey", [] { blockGameKey(g_key); });
-            bench("offLabel", [] { offLabel(); });
-            bench("page", [&] { page(kRadioPage); });
-            mark.QuadPart = 0;
-            QueryPerformanceCounter(&mark);
-        }
-        lap(0);
         if (!open && want) {
             if (wheelUsable()) {
                 current = heardStation();
@@ -1925,7 +1879,6 @@ void scriptMain() {
                 }
             }
         }
-        lap(1);
         if (open) {
             blockGameKey(g_key);
             const int turn = g_scrolled.exchange(0);
@@ -2078,9 +2031,7 @@ void scriptMain() {
                 if (!l.empty()) hints.push_back(l);
             }
             const float fade = g_num[kFadeTime];
-            lap(2);
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);
-            lap(3);
             if (!want || !wheelUsable()) {
                 g_capture = false;
                 g_scroll = false;
@@ -2127,16 +2078,7 @@ void scriptMain() {
             linkAt = GetTickCount64() + 250;
             radioLinkSetFoot(onHeadphones() && isCustom(heardStation()));
         }
-        lap(4);
         WAIT(0);
-        lap(5);
-        const float mine = part[0] + part[1] + part[2] + part[3] + part[4];
-        if (open && GetTickCount64() - opened < 2000 && (mine > 8 || part[5] > 60) && slowTold < 40) {
-            ++slowTold;
-            logf("slow frame %llu ms after opening: before %.1f, opening %.1f, input %.1f, drawing %.1f, after %.1f, the game's frame %.1f ms",
-                 GetTickCount64() - opened, part[0], part[1], part[2], part[3], part[4], part[5]);
-        }
-        for (float& t : part) t = 0;
     }
 }
 
