@@ -288,7 +288,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 
 - [x] An easier way to get logos, without naming them by hand
 - [x] Saved looks to switch between, including a GTA V preset
-- [ ] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
+- [x] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
 
 **Compatibility and code**
 
