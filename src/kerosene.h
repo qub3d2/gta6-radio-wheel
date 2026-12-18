@@ -206,8 +206,11 @@ void KEROSENE_CALL noStations(void*, char* out, uint32_t cap) { snprintf(out, ca
 
 // The two pages whose rows depend on files: listed when the addon starts, when Kerosene's menu opens, and after a
 // change that adds or removes rows.
+std::string filesNow();
+std::string listedFrom;
 void listPages() {
     stale = false;
+    listedFrom = filesNow();
     if (!KEROSENE_API_HAS(api, menu_clear)) {
         if (!listed.empty() || !looks.empty()) return;  // an older Kerosene: listed once
     } else {
@@ -237,9 +240,23 @@ void listPages() {
         api->add_action(ctx, looksPage, looks[i].c_str(), i ? "Use this saved look." : "The wheel as it comes.", onLoadLook, reinterpret_cast<void*>(i));
 }
 
+// What the two pages were listed from: stations.txt's time of saving and the names of the looks. Listing the pages
+// again on every opening of the menu made Kerosene stall for a moment, so they are only listed again when this differs.
+std::string filesNow() {
+    std::string t;
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    if (GetFileAttributesExA(stationsPath().c_str(), GetFileExInfoStandard, &d))
+        t = std::to_string(d.ftLastWriteTime.dwHighDateTime) + "." + std::to_string(d.ftLastWriteTime.dwLowDateTime);
+    WIN32_FIND_DATAA f;
+    HANDLE h = FindFirstFileA((looksDir() + "*.ini").c_str(), &f);
+    for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &f)) t += std::string("|") + f.cFileName;
+    if (h != INVALID_HANDLE_VALUE) FindClose(h);
+    return t;
+}
+
 void KEROSENE_CALL onTick(void*, double) {
     const bool open = KEROSENE_API_HAS(api, get_state) && (api->get_state(ctx) & KEROSENE_STATE_MENU_OPEN);
-    if (open && !g_keroMenu) stale = true;  // the files may have changed since
+    if (open && !g_keroMenu && filesNow() != listedFrom) stale = true;  // changed on the wheel or by hand since
     g_keroMenu = open;
     if (stale && open) listPages();
 }
