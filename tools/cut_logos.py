@@ -41,11 +41,13 @@ FITS = {
     "Thrillbilly": 0.96,  # busy up to its edges, with nothing in its corners
     "AfroBank": 0.76,  # its art reaches the corners of the square
     "BackCountry": 0.90,
+    "Kaleidoscope": 0.88,
+    "OnU": 0.88,
     "Stockyard": 1.0,  # a pattern for a background: fills the badge, as carrying its edge colours on would smear it
 }
 # Art that looks off centre on a round badge though it is centred in its square, moved right and down by these
 # fractions of the badge: the guitar's body is all on the left, and the map sits in a corner, close to the rim.
-SHIFTS = {"BackCountry": (0.02, 0.01), "AfroBank": (-0.02, 0.02)}
+SHIFTS = {"BackCountry": (0.02, 0.01), "AfroBank": (-0.02, 0.02), "ViceCity": (-0.035, 0)}
 # A pattern for a background: mirrored on to the rim, where carrying the edge colours on would smear it.
 MIRRORED = {"Stockyard"}
 
