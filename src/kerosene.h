@@ -1,0 +1,313 @@
+// The wheel's settings page in Kerosene (github.com/ACDevkit/Kerosene), a mod menu that runs on ViceHook too: with
+// Kerosene installed, RadioWheel.asi is one of its addons, and the page is under Addons > Radio Wheel. Like the
+// Menyoo page (menyoo/menu.cpp) it writes RadioWheel.ini and stations.txt, which the wheel reads again when they
+// change. Included by plugin.cpp; without Kerosene nothing here ever runs.
+#pragma once
+#include "kerosene_addon.h"
+
+std::atomic<bool> g_keroMenu{false};     // Kerosene's menu is open: the wheel's key is the menu's to type with
+std::atomic<bool> g_keroPreview{false};  // ... and the wheel is shown beside it, to see the settings change
+
+namespace kero {
+
+const char kVersion[] = "0.11.0";
+
+const KeroseneApiV1* api;
+void* ctx;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, previewRow;
+KeroMenu stationsPage, looksPage;
+bool stale;  // the stations and looks pages are to be listed again
+
+const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
+const char* const kRingColors[] = {"Match the Logo", "Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
+const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
+const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
+                                  {"RB", "Left"}, {"RB", "Right"}, {"Back", "Left"}, {"LS", "RS"}};
+const char* const kComboNames[] = {"LB + Left", "LB + Right", "LB + Down", "LB + Up", "RB + Left", "RB + Right", "Back + Left", "LS + RS"};
+const char* const kPadKeys[][2] = {{"PadComboHold", "LB"}, {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"}, {"PadPrevEpisode", "RB"},
+                                   {"PadPlayPause", "X"},  {"PadSkipBack", "B"},      {"PadSkipAhead", "A"},   {"PadPage", "RS"},
+                                   {"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"},
+                                   {"PadFavorite", "Y"},   {"PadMove", "X"}};
+// The game's own, some that come with Windows, and the files in RadioWheel\fonts.
+std::vector<std::string> fonts;
+std::vector<const char*> fontNames;
+std::vector<std::string> looks;  // [0] is the defaults
+StationPrefs listed;             // as the stations page shows them
+
+std::string get(const char* key, const char* def) { return iniGet("RadioWheel", key, def); }
+void set(const char* key, const std::string& value) {
+    if (!WritePrivateProfileStringA("RadioWheel", key, value.c_str(), iniPath().c_str()) && api)
+        api->notify(ctx, "Radio Wheel: RadioWheel.ini could not be written");
+}
+void say(const std::string& text) {
+    if (api) api->notify(ctx, ("Radio Wheel: " + text).c_str());
+}
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+template <class T, size_t N> int indexOf(T (&names)[N], const std::string& value, int otherwise) {
+    for (size_t i = 0; i < N; ++i)
+        if (_stricmp(names[i], value.c_str()) == 0) return static_cast<int>(i);
+    return otherwise;
+}
+
+bool switchOn(int i) {
+    const std::string v = get(kSwitch[i].key, "");
+    return _stricmp(v.c_str(), kSwitch[i].on) == 0 || (kSwitch[i].def && _stricmp(v.c_str(), kSwitch[i].off) != 0);
+}
+int numberNow(int i) {
+    const Number& n = kNumber[i];
+    const std::string t = get(n.key, "");
+    char* end = nullptr;
+    double v = strtod(t.c_str(), &end);
+    if (end == t.c_str()) v = n.def;
+    return static_cast<int>(v < n.min ? n.min : v > n.max ? n.max : v);
+}
+int ringNow() {
+    const std::string v = get("RingColor", "blue");
+    return _stricmp(v.c_str(), "logo") == 0 ? 0 : indexOf(kColors, v, 0) + 1;
+}
+int fontNow() {
+    const std::string v = get("Font", "game");
+    for (size_t i = 0; i < fonts.size(); ++i)
+        if (_stricmp(fonts[i].c_str(), v.c_str()) == 0) return static_cast<int>(i);
+    return 0;
+}
+int comboNow() {
+    const std::string hold = get("PadComboHold", "LB"), press = get("PadComboPress", "Left");
+    for (int i = 0; i < 8; ++i)
+        if (_stricmp(kCombos[i][0], hold.c_str()) == 0 && _stricmp(kCombos[i][1], press.c_str()) == 0) return i;
+    return 0;
+}
+float mouseNow() {
+    const float v = static_cast<float>(atof(get("MouseScale", "1.0").c_str()));
+    return v > 0 ? (std::min)((std::max)(v, 0.2f), 5.0f) : 1.0f;
+}
+
+// Shows what the ini holds, after a look or the defaults changed many settings at once.
+void refresh() {
+    for (int i = 0; i < kSwitches; ++i) api->item_set_toggle(ctx, switchRow[i], switchOn(i));
+    for (int i = 0; i < kNumbers; ++i) api->item_set_int(ctx, numberRow[i], numberNow(i));
+    api->item_set_list(ctx, ringRow, ringNow());
+    api->item_set_list(ctx, textRow, indexOf(kColors, get("TextColor", "white"), 1));
+    api->item_set_list(ctx, fontRow, fontNow());
+    api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
+    api->item_set_list(ctx, comboRow, comboNow());
+    api->item_set_float(ctx, mouseRow, mouseNow());
+}
+
+void KEROSENE_CALL onSwitch(void* user, int32_t on) {
+    const Switch& w = kSwitch[reinterpret_cast<uintptr_t>(user)];
+    set(w.key, on ? w.on : w.off);
+}
+void KEROSENE_CALL onNumber(void* user, int32_t v) { set(kNumber[reinterpret_cast<uintptr_t>(user)].key, std::to_string(v)); }
+void KEROSENE_CALL onRing(void*, int32_t i) { set("RingColor", i <= 0 ? "logo" : lower(kColors[i - 1])); }
+void KEROSENE_CALL onText(void*, int32_t i) { set("TextColor", lower(kColors[i])); }
+void KEROSENE_CALL onFont(void*, int32_t i) {
+    if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
+}
+void KEROSENE_CALL onKey(void*, int32_t i) { set("Key", kKeys[i]); }
+void KEROSENE_CALL onCombo(void*, int32_t i) {
+    set("PadComboHold", kCombos[i][0]);
+    set("PadComboPress", kCombos[i][1]);
+}
+void KEROSENE_CALL onMouse(void*, float v) {
+    char b[16];
+    snprintf(b, sizeof b, "%.1f", v);
+    set("MouseScale", b);
+}
+void KEROSENE_CALL onPreview(void*, int32_t on) { g_keroPreview = on != 0; }
+void KEROSENE_CALL onReset(void*) {
+    for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
+    for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
+    set("RingColor", "blue");
+    set("TextColor", "white");
+    set("Font", "game");
+    set("MouseScale", "1.0");
+    set("Key", "Z");
+    for (auto& k : kPadKeys) set(k[0], k[1]);
+    refresh();
+    say("defaults restored");
+}
+
+// ---- looks: mods\RadioWheel\looks\<name>.ini ----
+std::string looksDir() { return g_dir + "RadioWheel\\looks\\"; }
+template <class F> void eachLookKey(F fn) {
+    for (int i = 0; i < kSwitches; ++i)
+        if (lookSwitch(i)) fn(kSwitch[i].key, std::string(kSwitch[i].def ? kSwitch[i].on : kSwitch[i].off));
+    for (int i = 0; i < kNumbers; ++i)
+        if (lookNumber(i)) fn(kNumber[i].key, std::to_string(kNumber[i].def));
+    for (int i = 0; i < 3; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
+}
+void KEROSENE_CALL onLoadLook(void* user) {
+    const size_t i = reinterpret_cast<uintptr_t>(user);
+    if (i >= looks.size()) return;
+    const std::string file = looksDir() + looks[i] + ".ini";
+    eachLookKey([&](const char* key, const std::string& def) {
+        char b[64] = "";
+        if (i) GetPrivateProfileStringA("Look", key, "", b, sizeof b, file.c_str());
+        set(key, *b ? b : def);
+    });
+    refresh();
+    say("look: " + looks[i]);
+}
+void KEROSENE_CALL onSaveLook(void*) {
+    CreateDirectoryA(looksDir().c_str(), nullptr);
+    std::string name;
+    for (int n = 1; n < 100 && name.empty(); ++n) {
+        const std::string t = "My Look " + std::to_string(n);
+        if (GetFileAttributesA((looksDir() + t + ".ini").c_str()) == INVALID_FILE_ATTRIBUTES) name = t;
+    }
+    if (name.empty()) return say("not saved: there are 99 saved looks already");
+    const std::string file = looksDir() + name + ".ini";
+    bool ok = true;
+    eachLookKey([&](const char* key, const std::string& def) {
+        ok &= WritePrivateProfileStringA("Look", key, get(key, def.c_str()).c_str(), file.c_str()) != 0;
+    });
+    stale = true;
+    say(ok ? "saved as " + name + " (rename the file in mods\\RadioWheel\\looks if you like)" : "the looks folder could not be written");
+}
+
+// ---- stations: mods\RadioWheel\stations.txt ----
+const char* const kStates[] = {"Shown", "Favorite", "Hidden"};
+void KEROSENE_CALL onStation(void* user, int32_t state) {
+    const size_t i = reinterpret_cast<uintptr_t>(user);
+    if (i >= listed.size() || state < 0 || state > 2) return;
+    StationPrefs v = loadStations(stationsPath());
+    StationPref* s = findStation(v, listed[i].id);
+    if (!s) return say("that station isn't in stations.txt any more");
+    s->state = static_cast<StationState>(state);
+    if (!saveStations(stationsPath(), v)) say("stations.txt could not be written");
+}
+void KEROSENE_CALL onShowAll(void*) {
+    StationPrefs v = loadStations(stationsPath());
+    int n = 0;
+    for (StationPref& s : v)
+        if (s.state == kHidden) s.state = kShown, ++n;
+    const bool ok = !n || saveStations(stationsPath(), v);
+    stale = true;
+    say(ok ? std::to_string(n) + " hidden station(s) shown again" : "stations.txt could not be written");
+}
+void KEROSENE_CALL onStationsReset(void*) {
+    const bool ok = DeleteFileA(stationsPath().c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    stale = true;
+    say(ok ? "stations reset: the game's order, no favorites, nothing hidden" : "stations.txt could not be deleted");
+}
+void KEROSENE_CALL noStations(void*, char* out, uint32_t cap) { snprintf(out, cap, "open the wheel once"); }
+
+// The two pages whose rows depend on files: listed when the addon starts, when Kerosene's menu opens, and after a
+// change that adds or removes rows.
+void listPages() {
+    stale = false;
+    if (!KEROSENE_API_HAS(api, menu_clear)) {
+        if (!listed.empty() || !looks.empty()) return;  // an older Kerosene: listed once
+    } else {
+        api->menu_clear(ctx, stationsPage);
+        api->menu_clear(ctx, looksPage);
+    }
+    listed = loadStations(stationsPath());
+    if (listed.empty()) api->add_info(ctx, stationsPage, "No Stations Yet", "The stations are listed here once the wheel has been open.", noStations, nullptr);
+    for (size_t i = 0; i < listed.size() && i < 100; ++i)
+        api->add_list(ctx, stationsPage, listed[i].name.c_str(),
+                      "Favorite: starred, and on the favorites page. Hidden: off the wheel, though it still shows while it plays. "
+                      "To reorder, hold right click (or X) on the wheel and move.",
+                      kStates, 3, listed[i].state, onStation, reinterpret_cast<void*>(i));
+    api->add_action(ctx, stationsPage, "Show All Hidden", "Puts every hidden station back on the wheel.", onShowAll, nullptr);
+    api->add_action(ctx, stationsPage, "Reset Stations", "The game's order, no favorites, nothing hidden. Can't be undone.", onStationsReset, nullptr);
+
+    api->add_action(ctx, looksPage, "Save Current Look", "Saves how the wheel looks now as My Look 1, 2 and so on.", onSaveLook, nullptr);
+    looks = {"Default"};
+    WIN32_FIND_DATAA d;
+    HANDLE f = FindFirstFileA((looksDir() + "*.ini").c_str(), &d);
+    for (BOOL more = f != INVALID_HANDLE_VALUE; more && looks.size() < 100; more = FindNextFileA(f, &d)) {
+        const std::string n = d.cFileName;
+        looks.push_back(n.substr(0, n.size() - 4));
+    }
+    if (f != INVALID_HANDLE_VALUE) FindClose(f);
+    for (size_t i = 0; i < looks.size(); ++i)
+        api->add_action(ctx, looksPage, looks[i].c_str(), i ? "Use this saved look." : "The wheel as it comes.", onLoadLook, reinterpret_cast<void*>(i));
+}
+
+void KEROSENE_CALL onTick(void*, double) {
+    const bool open = KEROSENE_API_HAS(api, get_state) && (api->get_state(ctx) & KEROSENE_STATE_MENU_OPEN);
+    if (open && !g_keroMenu) stale = true;  // the files may have changed since
+    g_keroMenu = open;
+    if (stale && open) listPages();
+}
+
+}  // namespace kero
+
+extern "C" {
+KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* out) {
+    if (!out) return KEROSENE_BAD_ARG;
+    out->abi_major = KEROSENE_ADDON_ABI_MAJOR;
+    out->abi_minor = 0;  // rows and a tick: every Kerosene with addons (0.10.0). The rest is asked for one by one
+    snprintf(out->id, sizeof out->id, "io.github.qub3d2.radio-wheel");
+    snprintf(out->name, sizeof out->name, "Radio Wheel");
+    snprintf(out->version, sizeof out->version, "%s", kero::kVersion);
+    return KEROSENE_OK;
+}
+
+KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a) {
+    using namespace kero;
+    if (!a || a->abi_major != KEROSENE_ADDON_ABI_MAJOR) return KEROSENE_UNSUPPORTED_ABI;
+    api = a;
+    ctx = a->context;
+    void* c = ctx;
+    const KeroMenu root = a->menu_create(c, "Radio Wheel");
+    const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos."},
+                                           {"Ring", "The ring around the selected station."},
+                                           {"Text", "The station, song and artist in the middle."},
+                                           {"Wheel", "Size, position, background, slow motion, key and mouse."}};
+    KeroMenu pages[kPages];
+    for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, titles[p][0]);
+    looksPage = a->menu_create(c, "Looks");
+    stationsPage = a->menu_create(c, "Stations");
+    if (!root || !looksPage || !stationsPage) return KEROSENE_ERROR;
+    previewRow = a->add_toggle(c, root, "Show the Wheel", "Shows the wheel while this menu is open, so you see what each setting does. "
+                               "While the menu is open the wheel's key doesn't open it.", g_keroPreview.load(), onPreview, nullptr);
+    a->add_link(c, root, "Looks", "Saved looks to switch between, GTA V's among them.", looksPage);
+    a->add_link(c, root, "Stations", "Favorites and hidden stations.", stationsPage);
+    for (int p = 0; p < kPages; ++p) a->add_link(c, root, titles[p][0], titles[p][1], pages[p]);
+    a->add_action(c, root, "Reset to Defaults", "Puts every radio wheel setting back, the key included.", onReset, nullptr);
+
+    for (uintptr_t i = 0; i < kSwitches; ++i)
+        switchRow[i] = a->add_toggle(c, pages[kSwitch[i].page], kSwitch[i].label, kSwitch[i].about, switchOn(static_cast<int>(i)), onSwitch, reinterpret_cast<void*>(i));
+    for (uintptr_t i = 0; i < kNumbers; ++i) {
+        const Number& n = kNumber[i];
+        const char* fmt = i == kFadeTime ? "%d ms" : i == kSkip ? "%d s" : "%d%%";
+        numberRow[i] = a->add_int(c, pages[n.page], n.label, n.about, numberNow(static_cast<int>(i)), n.min, n.max, n.step, fmt, onNumber, reinterpret_cast<void*>(i));
+    }
+    ringRow = a->add_list(c, pages[kRing], "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", kRingColors, 11, ringNow(), onRing, nullptr);
+    textRow = a->add_list(c, pages[kText], "Text Color", "The color of all the text.", kColors, 10, indexOf(kColors, get("TextColor", "white"), 1), onText, nullptr);
+    fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
+    WIN32_FIND_DATAA d;
+    HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);
+    for (BOOL more = f != INVALID_HANDLE_VALUE; more && fonts.size() < 100; more = FindNextFileA(f, &d)) fonts.push_back(d.cFileName);
+    if (f != INVALID_HANDLE_VALUE) FindClose(f);
+    fontNames.clear();
+    for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
+    fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
+    mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
+    keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
+    comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
+
+    CreateDirectoryA(looksDir().c_str(), nullptr);
+    const std::string gtaV = looksDir() + "GTA V.ini";
+    if (GetFileAttributesA(gtaV.c_str()) == INVALID_FILE_ATTRIBUTES)
+        for (auto& k : kGtaVLook) WritePrivateProfileStringA("Look", k[0], k[1], gtaV.c_str());
+    listed.clear();
+    looks.clear();
+    listPages();
+    a->register_tick(c, onTick, nullptr);
+    logf("Kerosene %s found: the settings are under Addons > Radio Wheel", a->kerosene_version ? a->kerosene_version : "");
+    return KEROSENE_OK;
+}
+
+KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
+    g_keroMenu = false;
+    g_keroPreview = false;
+    kero::api = nullptr;
+}
+}

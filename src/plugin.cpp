@@ -1668,6 +1668,8 @@ bool anyFavorite() {
     return false;
 }
 
+#include "kerosene.h"
+
 // RadioWheel.ini was saved since the last look (by hand, or by the Menyoo page, menyoo/menu.cpp).
 bool settingsChanged() {
     static ULONGLONG next = 0;
@@ -1708,6 +1710,7 @@ void scriptMain() {
     bool edited = false;           // a station was starred or picked up since the wheel opened
     int lastStation = 0;           // picked when the Radio page comes up from On Demand
     bool aimed = false;            // the mouse or stick has chosen since the wheel opened
+    bool previewed = false;        // opened by Kerosene's page to show the settings: closing it tunes nothing
     int touched = -1;              // the episode whose play or pause button was pressed since the wheel opened
     ULONGLONG skipAt[2] = {0, 0};  // when a held skip button skips again
 
@@ -1785,7 +1788,9 @@ void scriptMain() {
         combo.tick(open, pods);
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
-        bool want = g_keyDown.load() || combo.held;
+        // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
+        const bool keroMenu = g_keroMenu.load(), preview = keroMenu && g_keroPreview.load();
+        bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
         if (!open && want) {
             if (wheelUsable()) {
                 current = heardStation();
@@ -1807,6 +1812,7 @@ void scriptMain() {
                     }
                     open = true;
                     opened = GetTickCount64();
+                    previewed = preview && !combo.held;
                     static bool foot = false;
                     if (!foot && !inRadioVehicle()) {
                         foot = true;
@@ -1987,7 +1993,9 @@ void scriptMain() {
                 current = heardStation();  // the play button may have changed it
                 // off: back on; else to the station before this one
                 const int before = current == kOff || current != g_lastHeard ? g_lastHeard : g_heardBefore;
-                if (g_on[kQuickTap] && !want && !aimed && !edited && touched < 0 && GetTickCount64() - opened < 250) {
+                if (previewed) {
+                    // shown for its looks only: the station stays
+                } else if (g_on[kQuickTap] && !want && !aimed && !edited && touched < 0 && GetTickCount64() - opened < 250) {
                     if (before != kOff && before != current) {
                         const int loaded = before == podStation() ? podNow().ep : -1;
                         if (loaded >= 0) podLoad(loaded);  // at its place
