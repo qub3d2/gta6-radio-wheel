@@ -1690,6 +1690,12 @@ void scriptMain() {
     g_sitesOk = checkSites();
     podRestore();
     readStations();
+    {
+        char exe[MAX_PATH] = "";
+        GetModuleFileNameA(nullptr, exe, sizeof exe);
+        const char* name = strrchr(exe, '\\');
+        logf("running in %s", name ? name + 1 : exe);
+    }
     logf("loaded: key 0x%02X, method %s, radio code %s, images %s", g_key,
          g_method == 0 ? "auto" : g_method == 1 ? "none" : "list", g_sitesOk ? "matches 1.0.2.1" : "unknown",
          g_texBadge >= 0 && g_texOff >= 0 ? "found" : "missing");
@@ -1806,9 +1812,11 @@ void scriptMain() {
                     g_dy = 0;
                     g_capture = true;
                     static bool told = false;
-                    if (!holdCamera(true) && !told) {
+                    const bool camera = holdCamera(true);
+                    if (!told) {
                         told = true;
-                        logf("vodka's raw mouse window wasn't found: the mouse may turn the camera while the wheel is open");
+                        if (!camera) logf("no window of this game takes raw mouse input: the mouse may turn the camera while the wheel is open");
+                        else if (g_rawWrap.load() != rawMouseProc) logf("the mouse is kept from the camera at the window its raw input goes to (not vodka's)");
                     }
                     open = true;
                     opened = GetTickCount64();

@@ -2,7 +2,7 @@
 
 A round, GTA V-style radio station selector for GTA VI on PC. Hold a key, point at a station, let go.
 
-It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1** running on [vodka](https://github.com/skuza-oss/vodka).
+It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1**, developed on [vodka](https://github.com/skuza-oss/vodka). It also adds its settings to [Kerosene](https://github.com/ACDevkit/Kerosene)'s menu.
 
 ![The radio wheel open in a car, with the station, song and artist in the middle](docs/images/wheel.jpg)
 
@@ -69,9 +69,9 @@ The last five rows apply to the On Demand page. Every key and button here can be
 ## Requirements
 
 - GTA VI, Xbox Series build 1.0.2.1. The plugin compares the game's code with that build before touching it. On another build, switching stations is off.
-- [vodka](https://github.com/skuza-oss/vodka). Developed with v0.7.6 plus some extra pull requests. Other compatibility layers are untested.
-- [ViceHook](https://github.com/0x000NULL/vicehook). Developed with 0.10.0.
-- Optional: [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
+- A compatibility layer that ViceHook runs on. Developed and tested on [vodka](https://github.com/skuza-oss/vodka) (v0.7.6 and v0.7.7 plus some extra pull requests). On larp and its other forks, VIctory, darner and the rest, nothing here is tied to vodka any more, but nobody has tried it yet: see [Other layers and Kerosene](#other-layers-and-kerosene).
+- [ViceHook](https://github.com/0x000NULL/vicehook) 0.10.0 or later. The one that comes with [Kerosene](https://github.com/ACDevkit/Kerosene) (0.13.0) works as it is.
+- Optional: [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
 - Optional: ViceHook built with [this patch](patches/vicehook-block-game-pad.patch), for the [controller](#controller).
 
 Use it in story mode only.
@@ -92,6 +92,14 @@ Use it in story mode only.
 4. Start the game, or press **Insert** to reload plugins. Get in a car and hold **Z**.
 
 `RadioWheel.ini` is written the first time it runs. To uninstall, delete these files, `RadioWheel.ini` and `RadioWheel.log`.
+
+### Other layers and Kerosene
+
+**Kerosene.** With [Kerosene](https://github.com/ACDevkit/Kerosene) 0.10.0 or later installed, copy `RadioWheel.asi`, `RadioWheel.ini` and the `RadioWheel` folder next to `Kerosene.asi`, as for any ViceHook plugin. The wheel then shows up as one of Kerosene's addons: **Addons > Radio Wheel** has every setting, the saved looks, and favorites and hidden stations. **Show the Wheel** on that page keeps the wheel on screen while you change things. While Kerosene's menu is open, the wheel's key is left to the menu, so typing in its search doesn't open the wheel.
+
+Kerosene's own ViceHook has no way to keep controller buttons from the game yet, so the wheel's [controller combo](#controller) is off with it. Keyboard and mouse work.
+
+**Other layers.** The wheel goes in the same `mods` folder as ViceHook, wherever your layer keeps it (Kerosene's [install guide](https://kerosene.gg/docs/) lists the folder for each). `RadioWheel.log` says which program it runs in, and how the mouse is kept from turning the camera: vodka has a window of its own for that, and on other layers the wheel uses the window the game's raw mouse input goes to. If the camera still turns while the wheel is open, or anything else is off, please open an issue with the log.
 
 ### Controller
 
@@ -250,6 +258,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 | The controller combo does nothing | It needs the [patched ViceHook](#controller), and its first button (LB unless you changed `PadComboHold`) has to be held first. |
 | Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
 | The game feels wrong after using slow motion | A known problem with `GameSpeed` below 100: movement, camera or frame rate can stay off until a restart. Set it back to 100 and restart the game. |
+| Settings aren't in Kerosene | `ViceHook.log` has lines starting with `addon`: the wheel has to be in the same folder as `Kerosene.asi`, and switched on under Settings > Advanced > Addon Settings. |
+| The camera turns while the wheel is open | `RadioWheel.log` says whether a raw mouse input window was found. See [Other layers and Kerosene](#other-layers-and-kerosene). |
 | Settings aren't in Menyoo | Check that `RadioWheelMenu.dll` is in `menyooStuff/plugins`, then use Menyoo's Reload Plugins. |
 
 ## To do
@@ -308,7 +318,7 @@ This makes `RadioWheel.asi` and `RadioWheelMenu.dll` in `build/Release`.
 | `src/camera.h`, `gametext.h`, `ring.h` | Holding the camera, drawing text, drawing the ring |
 | `menyoo/menu.cpp` | The Menyoo page |
 | `tools/` | Scripts for logos, the font and the images |
-| `SDK/` | ViceHook's plugin SDK |
+| `SDK/` | ViceHook's plugin SDK, and Kerosene's addon header |
 
 How station switching works is explained at the top of [plugin.cpp](src/plugin.cpp).
 
@@ -317,6 +327,7 @@ How station switching works is explained at the top of [plugin.cpp](src/plugin.c
 - [ViceHook](https://github.com/0x000NULL/vicehook) by Ethan Aldrich: the plugin host and SDK (MIT, [license](SDK/LICENSE-vicehook))
 - The native function names in the SDK: Creative Commons Attribution 4.0 ([license](SDK/LICENSE-nativedb))
 - [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12): the in-game settings menu
+- [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit and contributors: its addon header, `SDK/inc/kerosene_addon.h` (MIT, [license](SDK/LICENSE-kerosene)); the addon API is by NaVAWU
 - [vodka](https://github.com/skuza-oss/vodka): the compatibility layer
 - Written with the help of [Claude Code](https://claude.com/claude-code)
 
