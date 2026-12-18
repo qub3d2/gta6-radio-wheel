@@ -61,7 +61,7 @@ const Switch kSwitch[kSwitches] = {
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
     {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},
-    {"ShowControls", kWheel, "yes", "no", true, "Show Podcast Controls", "The buttons listed on the podcast page"},
+    {"ShowControls", kWheel, "yes", "no", true, "Show Controls", "The buttons listed under the wheel, and on the podcast page"},
     {"QuickTap", kWheel, "yes", "no", true, "Quick Tap: Last Station", "Tap the wheel key to go back to the station before this one"},
     {"RememberPodcasts", kWheel, "yes", "no", true, "Remember Podcasts", "Keep your place in each episode after the game is closed"},
     {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},

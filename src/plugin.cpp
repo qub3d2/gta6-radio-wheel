@@ -75,6 +75,7 @@ struct PadKeys {
     WORD hold = 0x0100, press = 0x0004;  // LB, then D-pad Left
     WORD next = 0x8000, prev = 0x0200, play = 0x4000, back = 0x2000, ahead = 0x1000, page = 0x0080;  // Y RB X B A RS
     WORD star = 0x8000, move = 0x4000;  // on the radio pages: Y X
+    std::string starName = "Y", moveName = "X";
     std::string name[8] = {"LB", "Left", "Y", "RB", "X", "B", "A", "RS"};
 } g_pad;
 std::atomic<bool> g_editing{false};  // a radio page is up and can be edited: the two mouse buttons are ours
@@ -185,6 +186,7 @@ void loadKeys() {
         }
         taken |= b;
         (i ? g_pad.move : g_pad.star) = b;
+        (i ? g_pad.moveName : g_pad.starName) = b ? v : "";
     }
     static const char* const podKeys[kPodKeys][2] = {{"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"}};
     int vk[kPodKeys];
@@ -1347,7 +1349,65 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     }
 }
 
-void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large, bool pad) {
+// The custom radio's own keys for Custom (its radio.ini, [keys] of any section), as "Home / End: Song" lines.
+// Only those that work anywhere: its pad_wheel_ buttons are for the game's own wheel.
+std::vector<std::string> customKeysNow(bool pad);
+std::vector<std::string> customKeys(bool pad) {  // read again every two seconds, not every frame
+    static std::vector<std::string> keep[2];
+    static ULONGLONG at[2] = {0, 0};
+    if (GetTickCount64() >= at[pad]) {
+        keep[pad] = customKeysNow(pad);
+        at[pad] = GetTickCount64() + 2000;
+    }
+    return keep[pad];
+}
+std::vector<std::string> customKeysNow(bool pad) {
+    const std::string ini = g_dir + "..\\plugins\\gta6-custom-radio\\radio.ini";
+    auto get = [&](const char* key) {
+        char buf[64] = {};
+        // its keys sit in sections of their own, or none: read the file line by line
+        if (FILE* f = fopen(ini.c_str(), "r")) {
+            char line[512];
+            const size_t n = strlen(key);
+            while (fgets(line, sizeof line, f))
+                if (!strncmp(line, key, n) && line[n] == '=') {
+                    snprintf(buf, sizeof buf, "%s", line + n + 1);
+                    buf[strcspn(buf, "\r\n;")] = 0;
+                    break;
+                }
+            fclose(f);
+        }
+        std::string v = buf;
+        while (!v.empty() && v.back() == ' ') v.pop_back();
+        static const char* const nice[][2] = {{"PGUP", "PgUp"}, {"PGDN", "PgDn"}, {"HOME", "Home"}, {"END", "End"},
+                                              {"PAUSE", "Pause"}, {"INSERT", "Insert"}, {"DELETE", "Delete"},
+                                              {"NUMPLUS", "Num +"}, {"NUMMINUS", "Num -"}};
+        for (auto& k : nice)
+            if (v == k[0]) return std::string(k[1]);
+        return v;
+    };
+    const char* const p = pad ? "pad_" : "key_";
+    auto pair = [&](const char* a, const char* b, const char* what, std::vector<std::string>& out) {
+        const std::string x = get((std::string(p) + a).c_str()), y = get((std::string(p) + b).c_str());
+        if (x.empty() && y.empty()) return;
+        out.push_back((x.empty() ? y : y.empty() ? x : x + " / " + y) + ": " + what);
+    };
+    std::vector<std::string> parts;
+    pair("prev_track", "next_track", "Song", parts);
+    if (const std::string k = get((std::string(p) + "pause").c_str()); !k.empty()) parts.push_back(k + ": Pause");
+    pair("prev_source", "next_source", "Source", parts);
+    pair("vol_down", "vol_up", "Volume", parts);
+    pair("scrub_back", "scrub_fwd", "Rewind / Forward", parts);
+    std::vector<std::string> lines;
+    for (size_t i = 0; i < parts.size(); i += 3) {
+        std::string l;
+        for (size_t k = i; k < parts.size() && k < i + 3; ++k) l += (l.empty() ? "" : "     ") + parts[k];
+        lines.push_back(l);
+    }
+    return lines;
+}
+
+void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large, bool pad, const std::vector<std::string>& hints) {
     const float aspect = windowAspect();
     const float cx = g_num[kWheelX], cy = g_num[kWheelY], scale = g_num[kWheelSize];
     const bool round = g_on[kRound];
@@ -1395,6 +1455,14 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     for (int i = 0; i < n; ++i)
         if (i != sel) badge(i);
     badge(sel);  // larger, so over its neighbours
+
+    // the controls, under the ring
+    if (!hints.empty()) {
+        const float fine = 0.032f * g_num[kTextSize] * 0.66f, line = fine * 1.3f;
+        const float y0 = (std::min)(cy + R + selH / 2 + 0.03f, 0.975f - line * static_cast<float>(hints.size() - 1));
+        for (size_t i = 0; i < hints.size(); ++i)
+            wheelText(hints[i], cx, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f);
+    }
 
     // the picked station's name, song and artist in the middle, one size, shrunk to fit inside the ring
     const Slot& s = slots[sel];
@@ -1841,8 +1909,37 @@ void scriptMain() {
                 }
             }
             slowDown(true);
+            std::vector<std::string> hints;
+            if (g_on[kHints]) {
+                const bool pad = combo.held, favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
+                if (!pods && g_on[kEdit] && slots[sel].id) {
+                    const std::string star = pad ? g_pad.starName : "LMB", move = pad ? g_pad.moveName : "RMB";
+                    std::string l;
+                    if (!star.empty() && !carried) l = star + (slots[sel].favorite ? ": Unfavorite" : ": Favorite");
+                    if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? "Let Go of " + move + ": Drop" : "Hold " + move + ": Move");
+                    if (!l.empty()) hints.push_back(l);
+                }
+                if (slots[sel].station >= 0 && isCustom(slots[sel].station))
+                    for (const std::string& l : customKeys(pad)) hints.push_back("Custom: " + l);
+                static const char* const names[] = {"Favorites", "All Stations", "On Demand"};
+                std::string l;
+                if (pad) {
+                    for (int k = 1; k < 3 && !carried; ++k) {
+                        const int p = (pageNow + k) % 3;
+                        if ((p == kFavoritesPage && !favs) || (p == kPodPage && !podsOn)) continue;
+                        l = g_pad.name[7] + ": " + names[p];
+                        break;
+                    }
+                } else if (!carried) {
+                    if (pageNow == kRadioPage && favs) l = "Scroll Up: Favorites";
+                    if (pageNow == kPodPage) l = "Scroll Up: All Stations";
+                    if (pageNow == kFavoritesPage) l = "Scroll Down: All Stations";
+                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + std::string("Scroll Down: On Demand");
+                }
+                if (!l.empty()) hints.push_back(l);
+            }
             const float fade = g_num[kFadeTime];
-            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held);
+            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);
             if (!want || !wheelUsable()) {
                 g_capture = false;
                 g_scroll = false;

@@ -223,7 +223,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `EditStations` | `yes` | `yes`, `no` | Starring and moving stations on the wheel. `no`: mouse clicks go to the game |
 | `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |
 | `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
-| `ShowControls` | `yes` | `yes`, `no` | The buttons listed on the podcast page |
+| `ShowControls` | `yes` | `yes`, `no` | The buttons listed under the wheel (with the Custom Radio keys when Custom is picked), and on the podcast page |
 | `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
 | `WheelY` | 46 | 30 to 70 | Where the middle is, from the top of the screen |
