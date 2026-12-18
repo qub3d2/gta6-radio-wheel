@@ -82,6 +82,8 @@ struct PadKeys {
 std::atomic<bool> g_editing{false};  // a radio page is up and can be edited: the two mouse buttons are ours
 std::atomic<bool> g_button[2];  // left, right: held, and its press was kept from the game
 std::atomic<int> g_clicks[2];
+std::atomic<int> g_power{0};        // middle clicks on the open wheel: the radio on or off
+std::atomic<bool> g_powerHeld{false};
 std::atomic<DWORD> g_hookThreadId{0};
 HANDLE g_hookThread;
 HHOOK g_hook, g_keyHook;
@@ -575,6 +577,11 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
             if (turn) g_scrolled = turn < 0 ? 1 : -1;
             return 1;
         }
+        if (wp == WM_MBUTTONDOWN) {
+            g_powerHeld = true;
+            ++g_power;
+            return 1;
+        }
         if ((wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN) && (g_podKeys.load() || g_editing.load())) {
             const int b = wp == WM_RBUTTONDOWN;
             g_button[b] = true;
@@ -584,6 +591,7 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
     }
     // the release of a press the game never saw, also after the wheel has closed
     if (code == HC_ACTION && (wp == WM_LBUTTONUP || wp == WM_RBUTTONUP) && g_button[wp == WM_RBUTTONUP].exchange(false)) return 1;
+    if (code == HC_ACTION && wp == WM_MBUTTONUP && g_powerHeld.exchange(false)) return 1;
     return CallNextHookEx(g_hook, code, wp, lp);
 }
 
@@ -1847,6 +1855,13 @@ void scriptMain() {
         // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
         const bool keroMenu = g_keroMenu.load(), preview = keroMenu && g_keroPreview.load();
         bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
+        // A middle click on the open wheel turns the radio on or off and closes the wheel, until the key is let go.
+        // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
+        static bool power = false, spent = false;
+        if (spent && !want) spent = false;
+        if (open && !pods && !carried && g_power.exchange(0) > 0) power = spent = true;
+        if (!open) g_power = 0;
+        if (spent) want = false;
         if (!open && want) {
             if (wheelUsable()) {
                 current = heardStation();
@@ -2029,6 +2044,7 @@ void scriptMain() {
                     if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + std::string("Scroll Down: On Demand");
                 }
                 if (!l.empty()) hints.push_back(l);
+                if (!pods && !carried && !pad) hints.push_back(current == kOff ? "Middle Click: Radio On" : "Middle Click: Radio Off");
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);
@@ -2051,7 +2067,18 @@ void scriptMain() {
                 current = heardStation();  // the play button may have changed it
                 // off: back on; else to the station before this one
                 const int before = current == kOff || current != g_lastHeard ? g_lastHeard : g_heardBefore;
-                if (previewed) {
+                if (power) {
+                    power = false;
+                    if (current != kOff) {
+                        tuneTo(kOff);
+                    } else {
+                        const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+                        int last = stationIndex();  // kept while the radio is off
+                        if (last < 0 || last >= count) last = g_lastHeard;
+                        if (last < 0 || last >= count) last = 0;
+                        tuneTo(last);
+                    }
+                } else if (previewed) {
                     // shown for its looks only: the station stays
                 } else if (g_on[kQuickTap] && !want && !aimed && !edited && touched < 0 && GetTickCount64() - opened < 250) {
                     if (before != kOff && before != current) {

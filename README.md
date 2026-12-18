@@ -59,6 +59,7 @@ The Thrillbilly and black and white screenshots were taken during development, s
 | Favorites / Radio / On Demand | Mouse wheel | Click the right stick |
 | Add or remove a favorite | Left mouse button | Y |
 | Move a station | Hold the right mouse button and move | Hold X and move the stick |
+| Radio on or off, also with the engine off | Middle mouse button | |
 | Next episode | Space | Y |
 | Previous episode | Ctrl | RB |
 | Play or pause | Shift | X |
