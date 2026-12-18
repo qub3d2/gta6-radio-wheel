@@ -267,6 +267,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Stations**
 
 - [ ] Support all of the game's hidden radio stations
+- [ ] GTA V radio stations
 - [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
 - [x] Favorites, and hiding or reordering stations
 
@@ -281,11 +282,13 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [x] Previous episode on the controller
 - [x] Choose your own controller combo and On Demand keys
 - [ ] Radio volume on the wheel
+- [ ] Icons for the controls on the wheel (left mouse button for favorites, scroll wheel for Radio and On Demand)
 
 **Look**
 
 - [x] An easier way to get logos, without naming them by hand
 - [x] Saved looks to switch between, including a GTA V preset
+- [ ] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
 
 **Compatibility and code**
 
@@ -293,6 +296,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [ ] Fix slow motion (`GameSpeed` below 100) upsetting the game until a restart
 - [ ] Support other game builds
 - [ ] Test on other compatibility layers
+- [ ] Standalone version that doesn't need ViceHook
+- [ ] PS5 version
 - [x] Remove the old `Trace` diagnostics from the plugin
 - [ ] Put the test program, which runs the plugin against a simulated game, in the repository
 
