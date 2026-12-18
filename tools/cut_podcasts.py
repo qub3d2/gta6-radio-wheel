@@ -16,6 +16,7 @@ SHOWS = {
     "FinalAct": (12, 0.86, -0.05, -0.04),  # its title sits in the lower right corner
     "SafeTrap": (13, 0.75, 0, 0.035),  # its title runs along the top
     "FuckMarryMurder": (14, 0.78, 0, 0),
+    "SniperOfLaPerle": (24, 0.80, 0, 0.02),  # the album; the artist's name runs along the top
 }
 N = 320
 

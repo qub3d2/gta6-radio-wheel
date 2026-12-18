@@ -1003,7 +1003,7 @@ struct PodMem {
     bool live = false;      // played since the game started, so the game knows its place
     std::string saved{};    // as it is in podcasts.ini
 } g_podMem[kEpisodes];
-int g_podPick[kShows] = {-1, -1, -1, -1, -1};  // the episode chosen of each show
+int g_podPick[kShows] = {-1, -1, -1, -1, -1, -1};  // the episode chosen of each show
 struct {
     int ep = -1;  // -1: none
     float to = 0;
@@ -1183,6 +1183,7 @@ std::vector<int> podEpisodes(int show) {  // the released ones
 
 std::string podTextOf(int ep, char kind) {  // 'S': the episode's title, 'A': the show's name
     char buf[256];
+    if (kEpisode[ep].number == kAlbum) return kind == 'S' ? "" : kAlbumName;
     if (textSiteOk() && gameTextRaw(textHash(std::to_string(kEpisode[ep].number) + kind), buf, sizeof buf, true)) return buf;
     return kind == 'S' ? "Episode " + std::to_string(kEpisode[ep].number % 1000) : "Podcast";
 }
@@ -1432,7 +1433,14 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
 
     std::vector<std::string> lines, hints;
     if (g_on[kShowStation]) lines.push_back(g_on[kStationCaps] ? upper(s.label.c_str()) : s.label);
-    if (g_on[kShowTitle]) lines.push_back(g_on[kTitleCaps] ? upper(title.c_str()) : title);
+    if (kEpisode[ep].number == kAlbum) {  // the song the album is at, once the game has it loaded
+        const Song none;
+        const Song& song = p.ep == ep ? songOn(podStation()) : none;
+        for (bool artist : {g_on[kArtistFirst], !g_on[kArtistFirst]}) {
+            const std::string& t = artist ? song.artist : song.title;
+            if (!t.empty() && g_on[artist ? kShowArtist : kShowTitle]) lines.push_back(g_on[artist ? kArtistCaps : kTitleCaps] ? upper(t.c_str()) : t);
+        }
+    } else if (g_on[kShowTitle]) lines.push_back(g_on[kTitleCaps] ? upper(title.c_str()) : title);
     if (g_on[kHints]) {
         if (all.size() > 1) {
             size_t n = 0;
