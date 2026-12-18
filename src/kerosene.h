@@ -85,6 +85,11 @@ float mouseNow() {
     return v > 0 ? (std::min)((std::max)(v, 0.2f), 5.0f) : 1.0f;
 }
 
+// Many settings at once take a while to write (Windows saves the ini on each): done as a job, off the menu's own fiber.
+void later(const char* label, KeroJobFn fn, void* user) {
+    if (api->post_job(ctx, label, fn, user) != KEROSENE_OK) fn(user);
+}
+
 // Shows what the ini holds, after a look or the defaults changed many settings at once.
 void refresh() {
     for (int i = 0; i < kSwitches; ++i) api->item_set_toggle(ctx, switchRow[i], switchOn(i));
@@ -118,7 +123,7 @@ void KEROSENE_CALL onMouse(void*, float v) {
     set("MouseScale", b);
 }
 void KEROSENE_CALL onPreview(void*, int32_t on) { g_keroPreview = on != 0; }
-void KEROSENE_CALL onReset(void*) {
+void KEROSENE_CALL onResetJob(void*) {
     for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
     for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
     set("RingColor", "blue");
@@ -130,6 +135,7 @@ void KEROSENE_CALL onReset(void*) {
     refresh();
     say("defaults restored");
 }
+void KEROSENE_CALL onReset(void* user) { later("Restoring the wheel's defaults", onResetJob, user); }
 
 // ---- looks: mods\RadioWheel\looks\<name>.ini ----
 std::string looksDir() { return g_dir + "RadioWheel\\looks\\"; }
@@ -140,7 +146,7 @@ template <class F> void eachLookKey(F fn) {
         if (lookNumber(i)) fn(kNumber[i].key, std::to_string(kNumber[i].def));
     for (int i = 0; i < 3; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
 }
-void KEROSENE_CALL onLoadLook(void* user) {
+void KEROSENE_CALL onLoadLookJob(void* user) {
     const size_t i = reinterpret_cast<uintptr_t>(user);
     if (i >= looks.size()) return;
     const std::string file = looksDir() + looks[i] + ".ini";
@@ -152,7 +158,8 @@ void KEROSENE_CALL onLoadLook(void* user) {
     refresh();
     say("look: " + looks[i]);
 }
-void KEROSENE_CALL onSaveLook(void*) {
+void KEROSENE_CALL onLoadLook(void* user) { later("Loading a look", onLoadLookJob, user); }
+void KEROSENE_CALL onSaveLookJob(void*) {
     CreateDirectoryA(looksDir().c_str(), nullptr);
     std::string name;
     for (int n = 1; n < 100 && name.empty(); ++n) {
@@ -168,6 +175,7 @@ void KEROSENE_CALL onSaveLook(void*) {
     stale = true;
     say(ok ? "saved as " + name + " (rename the file in mods\\RadioWheel\\looks if you like)" : "the looks folder could not be written");
 }
+void KEROSENE_CALL onSaveLook(void* user) { later("Saving a look", onSaveLookJob, user); }
 
 // ---- stations: mods\RadioWheel\stations.txt ----
 const char* const kStates[] = {"Shown", "Favorite", "Hidden"};
