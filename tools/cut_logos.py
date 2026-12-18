@@ -43,6 +43,7 @@ FITS = {
     "BackCountry": 0.90,
     "Kaleidoscope": 0.88,
     "OnU": 0.88,
+    "Worldwide": 0.88,
     "Stockyard": 1.0,  # a pattern for a background: fills the badge, as carrying its edge colours on would smear it
 }
 # Art that looks off centre on a round badge though it is centred in its square, moved right and down by these
