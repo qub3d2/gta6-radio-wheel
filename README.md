@@ -16,13 +16,15 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Song progress.** A seek bar under the song for game stations and Custom, with the time into the song and its length.
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
+- **Radio on with the engine off.** A middle click on the wheel turns the radio on or off, also in a car that isn't running.
+- **Controls on screen**, with the keys, mouse buttons and controller buttons drawn as icons.
 - **In vehicles and on foot**, while you listen on headphones.
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
 - **Saved looks** to switch between, with a GTA V preset.
-- **More than 30 settings**, changed in game through [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) or in a text file. Changes show at once.
+- **More than 30 settings**, changed in game through [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), or in a text file. Changes show at once.
 
 ## Screenshots
 
@@ -235,7 +237,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `EditStations` | `yes` | `yes`, `no` | Starring and moving stations on the wheel. `no`: mouse clicks go to the game |
 | `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |
 | `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
-| `ShowControls` | `yes` | `yes`, `no` | The buttons listed under the wheel (with the Custom Radio keys when Custom is picked), and on the podcast page |
+| `ShowControls` | `yes` | `yes`, `no` | The controls listed on screen, with the Custom Radio keys when Custom is picked and the episode keys on the podcast page. `ControlsAlign` under [Text](#text) says where |
 | `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
 | `WheelY` | 46 | 30 to 70 | Where the middle is, from the top of the screen |
