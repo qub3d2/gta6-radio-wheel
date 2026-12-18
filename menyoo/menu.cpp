@@ -74,6 +74,12 @@ void onRingLogo(uintptr_t) {
 }
 void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
 void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
+void onAlign(uintptr_t i) {
+    std::string a = kAligns[i];
+    a[0] = static_cast<char>(a[0] + 32);
+    set("ControlsAlign", a);
+    g_api->notify("Radio Wheel", "Controls Position", kAligns[i]);
+}
 
 // Menyoo has no way to change what its switches and sliders show, short of loading the plugin again.
 void onReset(uintptr_t) {
@@ -81,6 +87,7 @@ void onReset(uintptr_t) {
     for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
     set("RingColor", "blue");
     set("TextColor", "white");
+    set("ControlsAlign", "right");
     set("Font", "game");
     set("MouseScale", "1.0");
     set("Key", "Z");
@@ -319,6 +326,9 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text"))
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
+    if (uint32_t aligns = api->register_child_submenu(pages[kText], "Controls Position", "Where the lines of controls go"))
+        for (uintptr_t i = 0; i < 3; ++i)
+            api->add_action(aligns, kAligns[i], i == 1 ? "Centered under the wheel" : "In that bottom corner of the screen", onAlign, i);
     if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Combo", "Hold the first button, then press the second"))
         for (uintptr_t i = 0; i < sizeof kCombos / sizeof *kCombos; ++i)
             api->add_action(combos, (std::string(kCombos[i][0]) + " + " + kCombos[i][1]).c_str(), "Use this combo", onCombo, i);

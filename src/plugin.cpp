@@ -58,6 +58,7 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 
 // Settings (RadioWheel.ini)
 int g_key = 'Z';
+int g_hintAlign = 1;  // ControlsAlign: -1 left, 0 center, 1 right
 float g_mouseScale = 1.0f;
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: the request list works
 // Input, shared between the keyboard handler / mouse hook thread and the script fiber
@@ -1234,6 +1235,10 @@ void loadLook() {
     g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "").c_str(), "logo") == 0;
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
     g_textRgb = iniColor("TextColor", "white", 0xFFFFFF);
+    {
+        const std::string a = iniGet("RadioWheel", "ControlsAlign", "right");
+        g_hintAlign = _stricmp(a.c_str(), "left") == 0 ? -1 : _stricmp(a.c_str(), "center") == 0 || _stricmp(a.c_str(), "centre") == 0 ? 0 : 1;
+    }
     const std::string font = iniGet("RadioWheel", "Font", "game");
     if (_stricmp(font.c_str(), "game") == 0) g_font = gameFont(dir);
     else if (!findFont(dir, font, &g_font)) {
@@ -1302,7 +1307,8 @@ void warmLogos() {
 
 // One line of text, its capitals centred on (x, y): in the chosen font, in the game's, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
-void wheelText(const std::string& t, float x, float y, float size, float room, float opacity) {
+// align: 0 centred on x, -1 from x to the right, 1 up to x.
+void wheelText(const std::string& t, float x, float y, float size, float room, float opacity, int align = 0) {
     struct Line {
         TextImage image;
         int tex = -1;
@@ -1327,7 +1333,8 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
         l.tried = GetTickCount64();
     }
     if (l.tex >= 0) {  // on whole pixels, as it was rendered
-        drawImage(l.tex, std::round(x * W - l.image.w / 2.0f) / W, std::round(y * H - l.image.h / 2.0f) / H,
+        const float left = align < 0 ? x * W : align > 0 ? x * W - l.image.w : x * W - l.image.w / 2.0f;
+        drawImage(l.tex, std::round(left) / W, std::round(y * H - l.image.h / 2.0f) / H,
                   l.image.w / W, l.image.h / H, opacity);
         return;
     }
@@ -1339,8 +1346,8 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     const float o = 0.0013f;
     for (int k = 0; k < 4 && g_on[kTextOutline]; ++k)
         drawText(plain.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
-                 (dark ? 0xFFFFFF00 : 0) | static_cast<uint32_t>(0xB0 * opacity), 1);
-    drawText(plain.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), 1);
+                 (dark ? 0xFFFFFF00 : 0) | static_cast<uint32_t>(0xB0 * opacity), align + 1);
+    drawText(plain.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), align + 1);
 }
 
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
@@ -1377,7 +1384,8 @@ void seekBar(float cx, float y, float room, float size, float at, float len, uin
 }
 
 // The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
-void podText(const Slot& s, float cx, float cy, float room, float shown, bool pad) {
+// controls: gets the lines of controls, which the wheel draws with its own.
+void podText(const Slot& s, float cx, float cy, float room, float shown, bool pad, std::vector<std::string>* controls) {
     const int ep = g_podPick[s.show];
     if (ep < 0) return;
     static std::string title;
@@ -1414,7 +1422,9 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         if (len > 0 && !skip.empty()) line += (line.empty() ? "" : "     ") + skip + ": Skip";
         if (!line.empty()) hints.push_back(line);
     }
-    if (g_podMem[ep].done) hints.insert(hints.begin(), "Finished");
+    controls->insert(controls->begin(), hints.begin(), hints.end());
+    hints.clear();
+    if (g_podMem[ep].done) hints.push_back("Finished");
     const float bar = len > 0 ? step * 1.15f : 0, hint = fine * 1.25f;
     float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
     for (auto& t : lines) {
@@ -1540,17 +1550,28 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         if (i != sel) badge(i);
     badge(sel);  // larger, so over its neighbours
 
-    // the controls, under the ring
-    if (!hints.empty()) {
-        const float fine = 0.032f * g_num[kTextSize] * 0.66f, line = fine * 1.3f;
-        const float y0 = (std::min)(cy + R + selH / 2 + 0.03f, 0.975f - line * static_cast<float>(hints.size() - 1));
-        for (size_t i = 0; i < hints.size(); ++i)
-            wheelText(hints[i], cx, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f);
-    }
+    // the controls: in a bottom corner of the screen, or under the ring (ControlsAlign)
+    auto controls = [&](const std::vector<std::string>& list) {
+        if (list.empty()) return;
+        const float fine = 0.032f * g_num[kTextSize] * 0.66f, line = fine * 1.45f, n = static_cast<float>(list.size() - 1);
+        RECT c{};
+        HWND w = GetForegroundWindow();
+        if (!w || !GetClientRect(w, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
+        const float edge = 0.03f * c.bottom / c.right;  // as far from the side as from the bottom
+        const float x = g_hintAlign < 0 ? edge : g_hintAlign > 0 ? 1 - edge : cx;
+        const float y0 = g_hintAlign ? 0.97f - line / 2 - line * n : (std::min)(cy + R + selH / 2 + 0.03f, 0.975f - line * n);
+        for (size_t i = 0; i < list.size(); ++i)
+            wheelText(list[i], x, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f, g_hintAlign);
+    };
 
     // the picked station's name, song and artist in the middle, one size, shrunk to fit inside the ring
     const Slot& s = slots[sel];
-    if (s.show >= 0) return podText(s, cx, cy, 2 * (R - selH / 2) - 0.03f, shown, pad);
+    if (s.show >= 0) {
+        std::vector<std::string> all = hints;
+        podText(s, cx, cy, 2 * (R - selH / 2) - 0.03f, shown, pad, &all);
+        return controls(all);
+    }
+    controls(hints);
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
     std::vector<std::string> lines;

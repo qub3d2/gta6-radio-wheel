@@ -189,6 +189,7 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 |---|---|---|---|
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
+| `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |

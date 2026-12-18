@@ -14,7 +14,7 @@ const char kVersion[] = "0.11.0";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, previewRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and looks pages are to be listed again
 
@@ -100,6 +100,7 @@ void refresh() {
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
     api->item_set_float(ctx, mouseRow, mouseNow());
+    api->item_set_list(ctx, alignRow, indexOf(kAligns, get("ControlsAlign", "right"), 2));
 }
 
 void KEROSENE_CALL onSwitch(void* user, int32_t on) {
@@ -113,6 +114,7 @@ void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
 void KEROSENE_CALL onKey(void*, int32_t i) { set("Key", kKeys[i]); }
+void KEROSENE_CALL onAlign(void*, int32_t i) { set("ControlsAlign", lower(kAligns[i >= 0 && i < 3 ? i : 2])); }
 void KEROSENE_CALL onCombo(void*, int32_t i) {
     set("PadComboHold", kCombos[i][0]);
     set("PadComboPress", kCombos[i][1]);
@@ -130,6 +132,7 @@ void KEROSENE_CALL onResetJob(void*) {
     set("TextColor", "white");
     set("Font", "game");
     set("MouseScale", "1.0");
+    set("ControlsAlign", "right");
     set("Key", "Z");
     for (auto& k : kPadKeys) set(k[0], k[1]);
     refresh();
@@ -314,6 +317,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     fontNames.clear();
     for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
     fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
+    alignRow = a->add_list(c, pages[kText], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
     comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
