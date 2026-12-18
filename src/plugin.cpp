@@ -1353,7 +1353,8 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
 // shown: 0..1 while it fades in.
 // "01:05" drawn one character at a time, as a whole line would be a new image every second.
-void clockText(float seconds, float x, float y, float size, float opacity) {
+// align: 0 centred on x, 1 starting at x, -1 ending at x.
+void clockText(float seconds, float x, float y, float size, float opacity, int align = 0) {
     char t[16];
     const int s = static_cast<int>((std::max)(seconds, 0.0f));
     if (s >= 3600) snprintf(t, sizeof t, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
@@ -1362,7 +1363,7 @@ void clockText(float seconds, float x, float y, float size, float opacity) {
     float all = 0;
     for (const char* c = t; *c; ++c) all += wide(*c);
     const float aspect = windowAspect();
-    float at = x * aspect - all / 2;
+    float at = x * aspect - (align > 0 ? 0 : align < 0 ? all : all / 2);
     for (const char* c = t; *c; ++c) {
         wheelText(std::string(1, *c), (at + wide(*c) / 2) / aspect, y, size, size, opacity);
         at += wide(*c);
@@ -1378,9 +1379,9 @@ void seekBar(float cx, float y, float room, float size, float at, float len, uin
     drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
     drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
     if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
-    const float side = (w / 2 + size * 1.35f) / aspect;
-    clockText(at, cx - side, y, size * 0.85f, opacity);
-    clockText(len, cx + side, y, size * 0.85f, opacity);
+    const float side = (w / 2 + size * 0.4f) / aspect;  // from the bar outwards, so "1:02:03" keeps the same gap
+    clockText(at, cx - side, y, size * 0.85f, opacity, -1);
+    clockText(len, cx + side, y, size * 0.85f, opacity, 1);
 }
 
 // The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
@@ -1594,7 +1595,8 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
             len = vh::invoke<float>(0xBD161DCEA2827A85ull, s.id);  // _GET_CURRENT_TRACK_DURATION
             at = vh::invoke<float>(0x9F04FC8DDB7DC4CAull, s.id);   // _GET_CURRENT_TRACK_TIME
         }
-        if (!(len > 1 && len < 3600 && at >= 0)) len = 0;
+        // up to six hours: a station that is one long mix (Worldwide FM, two hours) gets a bar for the whole mix
+        if (!(len > 1 && len < 21600 && at >= 0)) len = 0;
     }
     const float bar = len > 0 ? step * 1.15f : 0;
     float y = cy - (step * static_cast<float>(lines.size()) + bar) / 2 + step / 2;
