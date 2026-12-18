@@ -29,6 +29,7 @@ HASH = {
     "Symphony": 0x52D5C2C4,
     "Wipe": 0xCBCA9AA8,
     "Thrillbilly": 0xFD094486,  # joins the list once picked up in the game
+    "Vault": 0x914C61B6,  # The Vault Radio, unlocked in the story
     "VCRR": 0xA7E557A1,
     "ViceCity": 0xF7AA5DA0,
     "VRock": 0xC93A6878,
@@ -39,6 +40,7 @@ N = 160
 FIT = 0.80  # the square logo's side on the round badge
 FITS = {
     "Thrillbilly": 0.96,  # busy up to its edges, with nothing in its corners
+    "Vault": 0.74,  # its title runs the full width
     "AfroBank": 0.76,  # its art reaches the corners of the square
     "BackCountry": 0.90,
     "Kaleidoscope": 0.88,
@@ -48,7 +50,7 @@ FITS = {
 }
 # Art that looks off centre on a round badge though it is centred in its square, moved right and down by these
 # fractions of the badge: the guitar's body is all on the left, and the map sits in a corner, close to the rim.
-SHIFTS = {"BackCountry": (0.02, 0.01), "AfroBank": (-0.02, 0.02), "ViceCity": (-0.035, 0)}
+SHIFTS = {"BackCountry": (0.02, 0.01), "AfroBank": (-0.02, 0.02), "ViceCity": (-0.035, 0), "Vault": (0, 0.035)}
 # A pattern for a background: mirrored on to the rim, where carrying the edge colours on would smear it.
 MIRRORED = {"Stockyard"}
 
