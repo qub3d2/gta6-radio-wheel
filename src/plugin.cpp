@@ -29,6 +29,7 @@
 #include "ring.h"
 #include "settings.h"
 #include "stations.h"
+#include "radiolink.h"
 #include "natives.h"
 
 #include <tlhelp32.h>
@@ -829,7 +830,10 @@ bool isCustom(int station) {
 Song customSong() {
     Song s;
     const Entity veh = PED::GET_VEHICLE_PED_IS_USING(PLAYER::PLAYER_PED_ID(), false);
-    if (veh.a == 0 && veh.b == 0) return s;
+    if (veh.a == 0 && veh.b == 0) {  // on foot: the mod gives it through radiolink.h
+        radioLinkSong(s.title, s.artist);
+        return s;
+    }
     char buf[256];
     const uint32_t title = static_cast<uint32_t>(vh::invoke<int>(0x2698153DBC2B0B9Aull, veh));
     const uint32_t artist = static_cast<uint32_t>(vh::invoke<int>(0x4561E0BA4D1CE9CAull, veh));
@@ -1978,6 +1982,12 @@ void scriptMain() {
             }
         }
         filterScreen(open && g_on[kFilter]);
+        // Tells the Custom Radio mod when Custom is on the headphones, so it plays there too (radiolink.h)
+        static ULONGLONG linkAt = 0;
+        if (GetTickCount64() >= linkAt) {
+            linkAt = GetTickCount64() + 250;
+            radioLinkSetFoot(onHeadphones() && isCustom(heardStation()));
+        }
         WAIT(0);
     }
 }
