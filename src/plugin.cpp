@@ -829,6 +829,26 @@ uint32_t songNumber(void* station) {
     }
 }
 
+// A station that is one long mix (Worldwide FM) has one track with a list of its songs: {start in ms, text number}
+// at track + 0xC0, their count at + 0xBC, which rva 0x2462C30 looks the play position up in. Gives the start of the
+// song at ms and of the one after it (0: it is the last), false for a track that is a single song.
+bool mixSpan(void* station, uint32_t ms, uint32_t& from, uint32_t& to) {
+    __try {
+        auto track = reinterpret_cast<unsigned char* (*)(void*)>(g_base + 0x5103000)(station);
+        if (!track) return false;
+        const uint32_t count = *reinterpret_cast<uint32_t*>(track + 0xBC);
+        auto list = *reinterpret_cast<uint32_t**>(track + 0xC0);
+        if (count < 2 || count > 1024 || !list || list[0] > ms) return false;
+        uint32_t i = 0;
+        while (i + 1 < count && list[2 * (i + 1)] <= ms) ++i;
+        from = list[2 * i];
+        to = i + 1 < count ? list[2 * (i + 1)] : 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 uint32_t textHash(const std::string& s) {
     uint32_t h = 0;
     for (char ch : s) {
@@ -1594,8 +1614,17 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         } else if (s.id && (!song.title.empty() || !song.artist.empty())) {  // a song, not the DJ or an ad
             len = vh::invoke<float>(0xBD161DCEA2827A85ull, s.id);  // _GET_CURRENT_TRACK_DURATION
             at = vh::invoke<float>(0x9F04FC8DDB7DC4CAull, s.id);   // _GET_CURRENT_TRACK_TIME
+            // in a mix: the song's own part of it
+            Radio r;
+            uint32_t from = 0, to = 0;
+            if (len > 1 && at >= 0 && songSiteOk() && findRadio(s.station, r) && r.station &&
+                mixSpan(r.station, static_cast<uint32_t>(at * 1000.0), from, to)) {
+                const float end = to ? to / 1000.0f : len;
+                at -= from / 1000.0f;
+                len = end - from / 1000.0f;
+            }
         }
-        // up to six hours: a station that is one long mix (Worldwide FM, two hours) gets a bar for the whole mix
+        // up to six hours: should a mix's songs not be found, the bar is for the whole mix (Worldwide FM: two hours)
         if (!(len > 1 && len < 21600 && at >= 0)) len = 0;
     }
     const float bar = len > 0 ? step * 1.15f : 0;
