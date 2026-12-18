@@ -37,7 +37,7 @@ const Number kNumber[kNumbers] = {
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSwitches
+    kSeekBar, kSwitches
 };
 struct Switch {
     const char* key;
@@ -67,6 +67,7 @@ const Switch kSwitch[kSwitches] = {
     {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},
     {"EditStations", kWheel, "yes", "no", true, "Edit on the Wheel", "Left click: favorite. Hold right click and move: reorder. Controller: Y and X"},
     {"OpenFavorites", kWheel, "yes", "no", false, "Open on Favorites", "Show your favorites first. Scroll down for all stations"},
+    {"ShowSeekBar", kText, "yes", "no", true, "Show Song Progress", "A bar with the time into the song and its length, under the song"},
 };
 
 // What a saved look (mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.

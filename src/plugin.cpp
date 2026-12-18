@@ -1289,6 +1289,20 @@ void clockText(float seconds, float x, float y, float size, float opacity) {
     }
 }
 
+// A seek bar centred on (cx, y) with the time on either side.
+void seekBar(float cx, float y, float room, float size, float at, float len, uint32_t rgb, bool playing, float opacity) {
+    const float aspect = windowAspect();
+    const float w = room * 0.52f, h = 0.011f * g_num[kTextSize], line = 0.002f, x = cx - w / 2 / aspect;
+    auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * a * opacity); };
+    const float done = (std::min)((std::max)(at / len, 0.0f), 1.0f);
+    drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
+    drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
+    if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
+    const float side = (w / 2 + size * 1.35f) / aspect;
+    clockText(at, cx - side, y, size * 0.85f, opacity);
+    clockText(len, cx + side, y, size * 0.85f, opacity);
+}
+
 // The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
 void podText(const Slot& s, float cx, float cy, float room, float shown, bool pad) {
     const int ep = g_podPick[s.show];
@@ -1304,7 +1318,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     const bool playing = p.ep == ep && p.playing;
     const std::vector<int> all = podEpisodes(s.show);
     const float size = 0.032f * g_num[kTextSize], step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing];
-    const float fine = size * 0.66f, opacity = shown * g_num[kTextOpacity], aspect = windowAspect();
+    const float fine = size * 0.66f, opacity = shown * g_num[kTextOpacity];
 
     std::vector<std::string> lines, hints;
     if (g_on[kShowStation]) lines.push_back(g_on[kStationCaps] ? upper(s.label.c_str()) : s.label);
@@ -1335,15 +1349,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         y += step;
     }
     if (len > 0) {
-        const float w = room * 0.52f, h = 0.011f * g_num[kTextSize], line = 0.002f, x = cx - w / 2 / aspect;
-        auto tone = [&](uint32_t rgb, float a) { return rgb << 8 | static_cast<uint32_t>(255 * a * opacity); };
-        const float done = (std::min)((std::max)(at / len, 0.0f), 1.0f);
-        drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
-        drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
-        if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(ringRgb(s), playing ? 1.0f : 0.6f));
-        const float side = (w / 2 + size * 1.35f) / aspect;
-        clockText(at, cx - side, y, size * 0.85f, opacity);
-        clockText(len, cx + side, y, size * 0.85f, opacity);
+        seekBar(cx, y, room, size, at, len, ringRgb(s), playing, opacity);
         y += bar;
     }
     y += (hint - step) / 2;
@@ -1483,11 +1489,25 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         if (!artist && g_on[kShowTitle]) add(song.title, g_on[kTitleCaps]);
     }
     const float step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing], room = 2 * (R - selH / 2) - 0.03f;
-    float y = cy - step * (static_cast<float>(lines.size()) - 1) / 2;
+    // How far into its song the station is: the game keeps each station going, played or not. Custom's comes
+    // from the Custom Radio mod, while it plays (the game's is the hidden song Custom's sound replaces).
+    float at = 0, len = 0;
+    if (g_on[kSeekBar] && s.station != kOff && s.station >= 0) {
+        if (isCustom(s.station)) {
+            if (heardStation() != s.station || !radioLinkTime(at, len)) len = 0;
+        } else if (s.id && (!song.title.empty() || !song.artist.empty())) {  // a song, not the DJ or an ad
+            len = vh::invoke<float>(0xBD161DCEA2827A85ull, s.id);  // _GET_CURRENT_TRACK_DURATION
+            at = vh::invoke<float>(0x9F04FC8DDB7DC4CAull, s.id);   // _GET_CURRENT_TRACK_TIME
+        }
+        if (!(len > 1 && len < 3600 && at >= 0)) len = 0;
+    }
+    const float bar = len > 0 ? step * 1.15f : 0;
+    float y = cy - (step * static_cast<float>(lines.size()) + bar) / 2 + step / 2;
     for (auto& t : lines) {
         wheelText(t, cx, y, 0.032f * g_num[kTextSize], room, shown * g_num[kTextOpacity]);
         y += step;
     }
+    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, 0.032f * g_num[kTextSize], at, len, ringRgb(s), true, shown * g_num[kTextOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.
@@ -1679,6 +1699,7 @@ void scriptMain() {
     float px = 0, py = 0;
     PadCombo combo;
     enum { kFavoritesPage, kRadioPage, kPodPage };  // in the order of the mouse wheel
+    constexpr ULONGLONG kSettleMs = 250;  // after opening, before the mouse or stick can choose
     int pageNow = kRadioPage;
     bool pods = false;             // pageNow is kPodPage
     uint32_t carried = 0;          // the station being moved to another place, by its hash
@@ -1809,11 +1830,14 @@ void scriptMain() {
                 for (int k = 1; k < 3; ++k)
                     if (page((pageNow + k) % 3)) break;
             }
+            // The mouse or stick still turning the camera as the wheel opens doesn't choose: what plays stays picked.
+            const bool settling = GetTickCount64() - opened < kSettleMs;
             float dx = static_cast<float>(g_dx.exchange(0)), dy = static_cast<float>(g_dy.exchange(0));
+            if (settling) dx = dy = 0;
             px += dx * g_mouseScale;
             py += dy * g_mouseScale;
             float sx = combo.pad.thumbRX / 32767.0f, sy = -combo.pad.thumbRY / 32767.0f;
-            if (sx * sx + sy * sy > 0.35f * 0.35f) {
+            if (!settling && sx * sx + sy * sy > 0.35f * 0.35f) {
                 px = sx * 100;
                 py = sy * 100;
             }

@@ -19,6 +19,8 @@ struct RadioLink {
     volatile LONG songSeq;         // custom radio: odd while the song is being written
     char title[256];               // custom radio: Custom's song, UTF-8
     char artist[256];
+    volatile float posS, lenS;     // custom radio: where Custom's song is and how long it is, in seconds (0: unknown)
+    volatile ULONG posTick;        // custom radio: GetTickCount() when they were written (stale after 3 s)
 };
 
 inline RadioLink* radioLink() {
@@ -56,6 +58,23 @@ inline void radioLinkSetSong(const std::string& title, const std::string& artist
     strncpy_s(l->title, title.c_str(), _TRUNCATE);
     strncpy_s(l->artist, artist.c_str(), _TRUNCATE);
     InterlockedIncrement(&l->songSeq);
+}
+
+inline void radioLinkSetTime(double pos, double len) {
+    if (RadioLink* l = radioLink()) {
+        l->posS = static_cast<float>(pos);
+        l->lenS = static_cast<float>(len);
+        InterlockedExchange(reinterpret_cast<volatile LONG*>(&l->posTick), static_cast<LONG>(GetTickCount()));
+    }
+}
+
+// False when the custom radio hasn't said lately, or doesn't know the length.
+inline bool radioLinkTime(float& pos, float& len) {
+    RadioLink* l = radioLink();
+    if (!l || GetTickCount() - l->posTick >= 3000) return false;
+    pos = l->posS;
+    len = l->lenS;
+    return len > 0;
 }
 
 // False while it is being written, or when there is none.

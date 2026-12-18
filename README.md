@@ -13,6 +13,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
 - **On Demand page** for podcasts: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
+- **Song progress.** A seek bar under the song for game stations and Custom, with the time into the song and its length.
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
 - **In vehicles and on foot**, while you listen on headphones.
@@ -163,6 +164,7 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
 | `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
+| `ShowSeekBar` | `yes` | `yes`, `no` | How far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod) |
 | `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
