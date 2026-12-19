@@ -10,7 +10,7 @@ std::atomic<bool> g_keroPreview{false};  // ... and the wheel is shown beside it
 
 namespace kero {
 
-const char kVersion[] = "0.11.1";
+const char kVersion[] = "0.11.2";
 
 const KeroseneApiV1* api;
 void* ctx;
@@ -274,7 +274,7 @@ void KEROSENE_CALL onTick(void*, double) {
 }  // namespace kero
 
 // What Kerosene's tools and its Workshop read from the file without running it: the same as kerosene_addon_info says.
-KEROSENE_ADDON_MANIFEST("io.github.qub3d2.radio-wheel", "Radio Wheel", "0.11.1", 0);
+KEROSENE_ADDON_MANIFEST("io.github.qub3d2.radio-wheel", "Radio Wheel", "0.11.2", 0);
 
 extern "C" {
 KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAddonInfoV1* out) {

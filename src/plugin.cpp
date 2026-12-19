@@ -313,8 +313,26 @@ bool readable(const void* p, size_t n) {
     thread_local unsigned turn = 0;
     const char* at = static_cast<const char*>(p);
     const ULONGLONG now = GetTickCount64();
-    for (const Known& k : known)
-        if (now < k.until && at >= k.from && at + n <= k.to) return true;
+    for (Known& k : known) {
+        if (at < k.from || at + n > k.to) continue;
+        if (now < k.until) return true;
+        // Its second is up. Measuring the region again cost the game a hitch of several milliseconds every second,
+        // wheel open or not; reading the bytes asked for is a check too, and takes microseconds.
+        static const HANDLE self = GetCurrentProcess();
+        char probe[4096];
+        bool ok = true;
+        for (size_t i = 0; ok && i < n; i += sizeof probe) {
+            SIZE_T got = 0;
+            const SIZE_T want = (std::min)(n - i, sizeof probe);
+            ok = ReadProcessMemory(self, at + i, probe, want, &got) && got == want;
+        }
+        if (!ok) {
+            k = {};
+            break;  // gone or changed: measured afresh below
+        }
+        k.until = now + 1000;
+        return true;
+    }
     MEMORY_BASIC_INFORMATION mbi;
     if (!VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return false;
     if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
@@ -1450,7 +1468,9 @@ void seekBar(float cx, float y, float room, float size, float at, float len, uin
     const float aspect = windowAspect();
     const float w = room * 0.52f, h = 0.011f * g_num[kTextSize], line = 0.002f, x = cx - w / 2 / aspect;
     auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * a * opacity); };
-    const float done = (std::min)((std::max)(at / len, 0.0f), 1.0f);
+    // In whole steps of about a pixel: a bar a hair longer each frame had ViceHook repaint its overlay every frame.
+    const float steps = (std::max)(std::round(w * 2160), 1.0f);
+    const float done = std::floor((std::min)((std::max)(at / len, 0.0f), 1.0f) * steps) / steps;
     drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
     drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
     if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));

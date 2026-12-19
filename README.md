@@ -283,7 +283,6 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Stations**
 
 - [ ] Support all of the game's hidden radio stations
-- [ ] GTA V radio stations
 - [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
 - [x] Favorites, and hiding or reordering stations
 
