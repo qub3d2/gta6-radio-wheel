@@ -145,6 +145,14 @@ python tools/cut_podcasts.py path/to/mods/RadioWheel/logos shot2.png=DrunkKings,
 python tools/grey_logos.py path/to/mods/RadioWheel/logos
 ```
 
+**Two-tone logos:** in place of the greys, this makes the black and white sets as plain white art on black, like GTA V's wheel, for the wheel with Color Logos off. On round badges it also centres the art and grows it to fill the badge, and rebuilds the color round badges to match, so nothing jumps when Color Logos is switched:
+
+```
+python tools/two_tone_logos.py path/to/mods/RadioWheel/logos
+```
+
+It splits each logo into light and dark by itself; the logos that need more have a rule in [two_tone_recipes.py](tools/two_tone_recipes.py). The rules were tuned on sharp 256 pixel logos. With logos cut from screenshots a few may come out rough: add or change that logo's rule, or run `grey_logos.py` again to go back to greys. The round badges it started from are kept in `logos/round_source`; delete that folder after cutting new logos, and close the game first, as it holds the logo files open.
+
 ## Customization
 
 In game, open Menyoo and go to **Plugins > Native Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
