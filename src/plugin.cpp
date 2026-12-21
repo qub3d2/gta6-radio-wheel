@@ -1984,6 +1984,26 @@ void selfTest() {
         check(g != nullptr, "audio global found");
         const int unlocked = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
         logf("selftest: %d stations unlocked, %u in the game's list", unlocked, g ? *reinterpret_cast<uint32_t*>(g + 0x840) : 0);
+        if (!inRadioVehicle()) {  // on foot the radio is only there with headphones in: take the nearest vehicle's seat
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            bool found = false;
+            // a world still streaming in has no vehicles yet: up to three minutes for one to turn up
+            for (int tries = 0; tries < 90 && !inRadioVehicle(); ++tries) {
+                const Vehicle v = VEHICLE::GET_CLOSEST_VEHICLE(ENTITY::GET_ENTITY_COORDS(me, TRUE), 400.0f, 0, (tries & 1) ? 0 : 70);
+                if (ENTITY::DOES_ENTITY_EXIST(v) == FALSE) {
+                    WAIT(2000);
+                    continue;
+                }
+                found = true;
+                PED::SET_PED_INTO_VEHICLE(me, v, -1);
+                WAIT(500);
+                VEHICLE::SET_VEHICLE_ENGINE_ON(v, TRUE, TRUE, FALSE);
+                for (int i = 0; i < 100 && !inRadioVehicle(); ++i) WAIT(50);
+                if (!inRadioVehicle()) WAIT(2000);
+            }
+            if (inRadioVehicle()) WAIT(3000);  // the radio comes on
+            logf("selftest: on foot, %s", !found ? "no vehicle near" : inRadioVehicle() ? "sat in the nearest vehicle" : "the nearest vehicle has no radio or took no driver");
+        }
         Radio r{};
         const bool radio = g && findRadio(0, r);
         check(radio, "radio emitter found");
