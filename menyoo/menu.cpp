@@ -295,7 +295,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         api->add_action(stations, "Reset Stations", "The game's order, no favorites, nothing hidden. Can't be undone", onStationsReset, 0);
     }
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
-                                           {"Ring", "The ring around the selected station"},
+                                           {"Selection Ring", "The ring around the selected station"},
                                            {"Text", "The station, song and artist in the middle"},
                                            {"Seek Bar", "The seek bars: on or off, color and size"},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse"}};

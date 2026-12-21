@@ -336,7 +336,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     void* c = ctx;
     const KeroMenu root = a->menu_create(c, "Radio Wheel");
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos."},
-                                           {"Ring", "The ring around the selected station."},
+                                           {"Selection Ring", "The ring around the selected station."},
                                            {"Text", "The station, song and artist in the middle."},
                                            {"Seek Bar", "The seek bars: on or off, color and size."},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse."}};
