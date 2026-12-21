@@ -1679,7 +1679,7 @@ std::vector<std::string> customKeysNow(bool pad) {
         std::string v = buf;
         while (!v.empty() && v.back() == ' ') v.pop_back();
         static const char* const nice[][2] = {{"PGUP", "PgUp"}, {"PGDN", "PgDn"}, {"HOME", "Home"}, {"END", "End"},
-                                              {"PAUSE", "Pause"}, {"INSERT", "Insert"}, {"DELETE", "Delete"},
+                                              {"PAUSE", "Pause Break"}, {"INSERT", "Insert"}, {"DELETE", "Delete"},
                                               {"NUMPLUS", "Num +"}, {"NUMMINUS", "Num -"}};
         for (auto& k : nice)
             if (v == k[0]) return std::string(k[1]);
