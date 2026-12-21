@@ -1480,8 +1480,9 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     g_fx.rgb = g_fxAuto ? (dark ? 0xFFFFFF : 0) : g_fxStation ? g_stationNow : g_fxRgb;
     TextFx fx = g_fx;
     if (plain) fx.bits = kFxOutline, fx.rgb = dark ? 0xFFFFFF : 0;
+    hint::g_mono = !g_on[kColorPrompts];
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
-                            fx.tag(g_textRgb) + g_font.tag + "/" + t;
+                            fx.tag(g_textRgb) + g_font.tag + (hint::g_mono ? "/m/" : "/") + t;
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         const std::string dir = g_dir + "RadioWheel\\";

@@ -241,6 +241,7 @@ Vice City FM=FF5FA8
 | `TextColor` | `white` | Same as `RingColor` | Color of all the text. `station`: the selected station's own color |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
+| `ColorPrompts` | `yes` | `yes`, `no` | The controller's face buttons in their own colors, or black and white |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |

@@ -29,6 +29,9 @@ inline std::string plainHint(const std::string& s) {
 
 namespace hint {
 
+// The face buttons in the text's colour instead of their own (ColorPrompts=no)
+inline bool g_mono = false;
+
 struct Part {
     char kind = 0;  // 0 text, else k, m or p
     std::wstring text;
@@ -120,8 +123,8 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
     char name[160];
-    snprintf(name, sizeof name, "text\\hint2_%016llx_%d_%d_%06X%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
-             fx.tag(rgb).c_str(), font.tag.c_str());
+    snprintf(name, sizeof name, "text\\hint2_%016llx_%d_%d_%06X%s%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
+             fx.tag(rgb).c_str(), font.tag.c_str(), hint::g_mono ? "_mono" : "");
     if (pngSize(dir + name, &r.w, &r.h)) {
         r.path = dir + name;
         return r;
@@ -277,12 +280,12 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                             GraphicsPath c;
                             c.AddEllipse(x, top, H, H);
                             if (outline) g.DrawPath(&pen, &c);
-                            SolidBrush dark(Color(255, 28, 28, 30));
+                            SolidBrush dark(hint::g_mono ? edge : Color(255, 28, 28, 30));
                             g.FillPath(&dark, &c);
                             Pen ring(fg, (std::max)(size * 0.06f, 1.0f));
                             g.DrawPath(&ring, &c);
                             const wchar_t l = static_cast<wchar_t>(towupper(text[0]));
-                            SolidBrush tone(l == L'A' ? Color(255, 107, 201, 60) : l == L'B' ? Color(255, 240, 80, 62) :
+                            SolidBrush tone(hint::g_mono ? fg : l == L'A' ? Color(255, 107, 201, 60) : l == L'B' ? Color(255, 240, 80, 62) :
                                             l == L'X' ? Color(255, 62, 150, 245) : Color(255, 246, 200, 30));
                             label(std::wstring(1, l), cx, size * 0.74f, tone);
                         } else if (kind == 'g') {
@@ -290,13 +293,13 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                             GraphicsPath c;
                             c.AddEllipse(x, top, H, H);
                             if (outline) g.DrawPath(&pen, &c);
-                            SolidBrush dark(Color(255, 28, 28, 30));
+                            SolidBrush dark(hint::g_mono ? edge : Color(255, 28, 28, 30));
                             g.FillPath(&dark, &c);
                             Pen ring(fg, (std::max)(size * 0.06f, 1.0f));
                             g.DrawPath(&ring, &c);
                             const wchar_t l = static_cast<wchar_t>(towupper(text[1]));  // cRoss cIrcle sQuare tRiangle
                             const float cy = top + H / 2, a = H * 0.22f;
-                            Pen ink(l == L'R' && towupper(text[0]) == L'C' ? Color(255, 124, 178, 232) : l == L'I' ? Color(255, 255, 102, 102) :
+                            Pen ink(hint::g_mono ? fg : l == L'R' && towupper(text[0]) == L'C' ? Color(255, 124, 178, 232) : l == L'I' ? Color(255, 255, 102, 102) :
                                     l == L'Q' ? Color(255, 255, 130, 240) : Color(255, 64, 226, 160), (std::max)(size * 0.1f, 1.5f));
                             ink.SetLineJoin(LineJoinRound);
                             ink.SetStartCap(LineCapRound);

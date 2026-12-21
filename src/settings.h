@@ -56,7 +56,7 @@ const Number kNumber[kNumbers] = {
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kColorPrompts, kSwitches
 };
 struct Switch {
     const char* key;
@@ -90,6 +90,7 @@ const Switch kSwitch[kSwitches] = {
     {"Blur", kFxPage, "yes", "no", false, "Blur the Game", "Blurs the game behind the wheel, as the game's own radio menu does"},
     {"MenuSounds", kFxPage, "yes", "no", true, "Menu Sounds", "The sounds of the game's own radio menu while the wheel is open"},
     {"WheelBackground", kBackPage, "yes", "no", true, "Show Background", "A see-through shape behind the wheel, so the logos and text read on any scene"},
+    {"ColorPrompts", kControls, "yes", "no", true, "Colored Button Prompts", "The controller's face buttons in their own colors. Off: black and white, in the text's color"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
