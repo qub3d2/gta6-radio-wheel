@@ -2,12 +2,12 @@
 #pragma once
 #include <string>
 
-enum Page { kLogos, kRing, kText, kSeek, kControls, kWheel, kPages };
+enum Page { kLogos, kRing, kText, kSeek, kControls, kFxPage, kWheel, kPages };
 
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kNumbers
 };
 struct Number {
     const char* key;
@@ -29,11 +29,13 @@ const Number kNumber[kNumbers] = {
     {"WheelY", kWheel, "Up / Down", "Where the middle is, in percent of the screen. Higher is lower down", 47, 30, 70, 1},
     {"BackgroundDim", kWheel, "Background Darkness", "How much the game darkens behind the wheel, in percent", 0, 0, 90, 5},
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
-    {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
-    {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
+    {"GameSpeed", kFxPage, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
+    {"FilterStrength", kFxPage, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
     {"SkipLength", kWheel, "Podcast Skip", "How far one skip goes back or forward, in seconds", 15, 5, 60, 5},
     {"SeekBarSize", kSeek, "Seek Bar Size", "Size of the seek bars and their times, in percent", 100, 50, 200, 5},
     {"SeekBarOpacity", kSeek, "Seek Bar Opacity", "How solid the seek bars and their times are, in percent", 75, 0, 100, 5},
+    {"SeekBarTextSize", kSeek, "Seek Bar Text Size", "Size of the times beside the seek bars, in percent", 100, 50, 200, 5},
+    {"ControlsSize", kControls, "Controls Text Size", "Size of the keys and buttons listed on screen, in percent", 100, 50, 200, 5},
 };
 
 // Choices of two words, the first one the default.
@@ -60,7 +62,7 @@ const Switch kSwitch[kSwitches] = {
     {"ArtistCase", kText, "caps", "normal", true, "Artist in Caps", "On: ARTIST. Off: Artist."},
     {"ArtistFirst", kText, "yes", "no", true, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
     {"PadCombo", kWheel, "yes", "no", true, "Controller Combo", "Hold LB, then D-pad Left (or the buttons chosen under Controller Combo) to open the wheel"},
-    {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
+    {"Filter", kFxPage, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
     {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},
     {"ShowControls", kControls, "yes", "no", true, "Show Controls", "The keys and buttons listed on screen while the wheel is open, and on the podcast page"},
@@ -75,11 +77,19 @@ const Switch kSwitch[kSwitches] = {
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
 inline bool lookSwitch(int i) { return (kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter; }
-inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
+inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip && i != kControlsSize; }
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
 const char* const kAligns[] = {"Left", "Center", "Right"};
-const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation"};
+// PadStyle in the ini: the prompts in the controls. keyboard: keys and mouse buttons also while a controller is used.
+const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation", "Mouse and Keyboard"};
+const char* const kPadStyleIni[] = {"auto", "xbox", "playstation", "keyboard"};
+const int kPadStyleCount = 4;
+inline int padStyleIndex(const std::string& v) {
+    for (int i = 0; i < kPadStyleCount; ++i)
+        if (_stricmp(kPadStyleIni[i], v.c_str()) == 0) return i;
+    return _stricmp(v.c_str(), "ps") == 0 ? 2 : 0;
+}
 // The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
 // TextColor and SeekBarColor: ring (the selected station's ring colour), a name or RRGGBB.
 // TextEffect: one of kEffects. TextEffectColor: auto (black, or white around dark text), a name or RRGGBB.

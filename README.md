@@ -221,7 +221,8 @@ Vice City FM=FF5FA8
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor`, without `logo`, or `ring` | Color of all the text. `ring`: the color the selected station's ring has |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
-| `PadStyle` | `auto` | `auto`, `xbox`, `playstation` | The controller buttons drawn in the controls. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
+| `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
+| `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
@@ -249,6 +250,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
 | `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
 | `SeekBarOpacity` | 75 | 0 to 100 | How solid the seek bars and their times are. Text Opacity doesn't count for them |
+| `SeekBarTextSize` | 100 | 50 to 200 | Size of the times beside the seek bars |
 | `SeekBarScale` | `yes` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |
 
 ### Wheel and controls

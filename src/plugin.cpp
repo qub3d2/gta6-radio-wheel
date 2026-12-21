@@ -1346,7 +1346,7 @@ void loadLook() {
     g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
     {
         const std::string style = iniGet("RadioWheel", "PadStyle", "auto");
-        g_padStyle = _stricmp(style.c_str(), "xbox") == 0 ? 1 : _stricmp(style.c_str(), "playstation") == 0 || _stricmp(style.c_str(), "ps") == 0 ? 2 : 0;
+        g_padStyle = padStyleIndex(style);  // 0 auto, 1 Xbox, 2 PlayStation, 3 keys and mouse buttons
         const std::string a = iniGet("RadioWheel", "ControlsAlign", "right");
         g_hintAlign = _stricmp(a.c_str(), "left") == 0 ? -1 : _stricmp(a.c_str(), "center") == 0 || _stricmp(a.c_str(), "centre") == 0 ? 0 : 1;
     }
@@ -1507,8 +1507,8 @@ void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, b
     drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
     if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
     const float side = (w / 2 + size * 0.4f) / aspect;  // from the bar outwards, so "1:02:03" keeps the same gap
-    clockText(at, cx - side, y, size * 0.85f, opacity, -1);
-    clockText(len, cx + side, y, size * 0.85f, opacity, 1);
+    clockText(at, cx - side, y, size * 0.85f * g_num[kSeekText], opacity, -1);
+    clockText(len, cx + side, y, size * 0.85f * g_num[kSeekText], opacity, 1);
 }
 
 // The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
@@ -1690,7 +1690,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     // the controls: in a bottom corner of the screen, or under the ring (ControlsAlign)
     auto controls = [&](const std::vector<std::string>& list) {
         if (list.empty()) return;
-        const float fine = 0.032f * g_num[kTextSize] * 0.66f, line = fine * 1.45f, n = static_cast<float>(list.size() - 1);
+        const float fine = 0.032f * g_num[kTextSize] * 0.66f * g_num[kControlsSize], line = fine * 1.45f, n = static_cast<float>(list.size() - 1);
         RECT c{};
         HWND w = GetForegroundWindow();
         if (!w || !GetClientRect(w, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
@@ -2208,7 +2208,7 @@ void scriptMain() {
             slowDown(true);
             std::vector<std::string> hints;
             if (g_on[kHints]) {
-                const bool pad = combo.held, favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
+                const bool pad = combo.held && g_padStyle != 3, favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
                 if (!pods && g_on[kEdit] && slots[sel].id) {
                     const std::string star = pad ? padIcon(g_pad.starName) : mouseIcon('L'), move = pad ? padIcon(g_pad.moveName) : mouseIcon('R');
                     std::string l;
@@ -2238,7 +2238,7 @@ void scriptMain() {
                 if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + (current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
-            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held, hints);
+            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held && g_padStyle != 3, hints);
             if (!want || !wheelUsable()) {
                 g_capture = false;
                 g_scroll = false;
