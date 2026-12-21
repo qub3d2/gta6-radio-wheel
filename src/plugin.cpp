@@ -778,6 +778,7 @@ float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLe
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF, g_seekRgb = 0xFFFFFF;  // RingColor, TextColor, SeekBarColor
 bool g_ringLogo = false;  // RingColor=logo
 bool g_seekRing = true;   // SeekBarColor=ring
+bool g_textRing = false;  // TextColor=ring: g_textRgb is the selected station's ring colour, set as the wheel is drawn
 WheelFont g_font;  // Font
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texOff = -1, g_texStar = -1;
@@ -1320,7 +1321,8 @@ void loadLook() {
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
     g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "logo").c_str(), "logo") == 0;
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
-    g_textRgb = iniColor("TextColor", "white", 0xFFFFFF);
+    g_textRing = _stricmp(iniGet("RadioWheel", "TextColor", "white").c_str(), "ring") == 0;
+    g_textRgb = g_textRing ? 0xFFFFFF : iniColor("TextColor", "white", 0xFFFFFF);
     g_seekRing = _stricmp(iniGet("RadioWheel", "SeekBarColor", "ring").c_str(), "ring") == 0;
     g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
     {
@@ -1613,6 +1615,7 @@ std::vector<std::string> customKeysNow(bool pad) {
 }
 
 void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large, bool pad, const std::vector<std::string>& hints) {
+    if (g_textRing && sel >= 0 && sel < static_cast<int>(slots.size())) g_textRgb = ringRgb(slots[sel]);
     const float aspect = windowAspect();
     const float cx = g_num[kWheelX], cy = g_num[kWheelY], scale = g_num[kWheelSize];
     const bool round = g_on[kRound];

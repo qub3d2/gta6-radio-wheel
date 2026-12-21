@@ -30,7 +30,7 @@ struct ColorRow {
 };
 ColorRow colorRow[] = {
     {"RingColor", "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", "logo", "Match the Logo", kRing},
-    {"TextColor", "Text Color", "The color of all the text.", nullptr, nullptr, kText},
+    {"TextColor", "Text Color", "The color of all the text. Match the Ring: the color the selected station's ring has.", "ring", "Match the Ring", kText},
     {"SeekBarColor", "Seek Bar Color", "The color of the seek bars. Match the Ring: the color the station's ring has.", "ring", "Match the Ring", kSeek},
 };
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};

@@ -81,7 +81,7 @@ inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
 const char* const kAligns[] = {"Left", "Center", "Right"};
 const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation"};
 // The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
-// TextColor: a name or RRGGBB. SeekBarColor: ring (the ring's colour), a name or RRGGBB.
+// TextColor and SeekBarColor: ring (the selected station's ring colour), a name or RRGGBB.
 const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font"};
 const char* const kLookTextDef[] = {"logo", "white", "ring", "game"};
 const int kLookTexts = 4;

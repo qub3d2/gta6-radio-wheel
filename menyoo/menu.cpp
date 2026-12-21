@@ -72,6 +72,10 @@ void onRingLogo(uintptr_t) {
     set("RingColor", "logo");
     g_api->notify("Radio Wheel", "Ring Color", "Match the Logo");
 }
+void onTextRing(uintptr_t) {
+    set("TextColor", "ring");
+    g_api->notify("Radio Wheel", "Text Color", "Match the Ring");
+}
 void onSeekRing(uintptr_t) {
     set("SeekBarColor", "ring");
     g_api->notify("Radio Wheel", "Seek Bar Color", "Match the Ring");
@@ -337,6 +341,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(fonts, i ? g_fonts[i].c_str() : "Game Font", "Use this font on the wheel", onFont, i);
     }
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text")) {
+        api->add_action(colors, "Match the Ring", "The color the selected station's ring has", onTextRing, 0);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);

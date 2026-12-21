@@ -219,7 +219,7 @@ Vice City FM=FF5FA8
 | Setting | Default | Values | What it does |
 |---|---|---|---|
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
-| `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
+| `TextColor` | `white` | Same as `RingColor`, without `logo`, or `ring` | Color of all the text. `ring`: the color the selected station's ring has |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation` | The controller buttons drawn in the controls. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
