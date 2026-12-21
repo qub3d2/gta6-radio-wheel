@@ -762,6 +762,7 @@ void stopFilter();
 void podSave();
 
 #include "soundprobe.h"
+#include "menusound.h"
 
 void onUnload() {
     probe::stop();
@@ -2389,8 +2390,29 @@ void scriptMain() {
             }
         }
         probe::frame(open);
+        if (probe::placed()) {  // what the radio does, to set beside the sounds recorded
+            static int station = -2, menu = -1;
+            const int h = heardStation(), m = !open && !g_blur.on && !g_blur.ending && GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(kBlurEffect) ? 1 : 0;
+            if (h != station || m != menu) logf("sound probe: state station %d, the game's radio menu %s, tick %lu", h, m ? "open" : "closed", GetTickCount());
+            station = h;
+            menu = m;
+        }
         g_filter.frame(open && g_on[kFilter]);
         g_blur.frame(open && g_on[kBlur]);
+        {  // the game's own radio menu sounds: opening, closing, and as the highlight moves (menusound.h)
+            static bool wasOpen = false;
+            static int lastSel = -1, lastPage = -1;
+            if (open && wasOpen && g_on[kSounds] && !slots.empty()) {
+                const int n = static_cast<int>(slots.size());
+                if (pageNow != lastPage) menusound::play(menusound::kOther, menusound::kRadioSet);
+                else if (sel != lastSel && lastSel >= 0)
+                    menusound::play(((sel - lastSel) % n + n) % n <= n / 2 ? menusound::kNext : menusound::kPrevious, menusound::kRadioSet);
+            }
+            if (open != wasOpen && g_on[kSounds]) menusound::play(open ? menusound::kOpen : menusound::kClose, menusound::kRadioSet);
+            wasOpen = open;
+            lastSel = sel;
+            lastPage = pageNow;
+        }
         // Tells the Custom Radio mod when Custom is on the headphones, so it plays there too (radiolink.h)
         static ULONGLONG linkAt = 0;
         if (GetTickCount64() >= linkAt) {

@@ -292,6 +292,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `KeyPlayPause` | `Shift` | A keyboard key | On Demand: play or pause |
 | `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
 | `Blur` | `no` | `yes`, `no` | Blurs the game behind the wheel, as the game's own radio menu does |
+| `MenuSounds` | `yes` | `yes`, `no` | The game's own radio menu sounds: a click on opening and closing, a tap as the highlight moves |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
 | `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |

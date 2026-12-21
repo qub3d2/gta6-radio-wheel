@@ -43,7 +43,7 @@ const Number kNumber[kNumbers] = {
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kBlur, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSounds, kSwitches
 };
 struct Switch {
     const char* key;
@@ -75,10 +75,11 @@ const Switch kSwitch[kSwitches] = {
     {"ShowSeekBar", kSeek, "yes", "no", true, "Show Seek Bars", "The bar with the time into the song and its length, under the song and on the podcast page"},
     {"SeekBarScale", kSeek, "yes", "no", true, "Scale with Text Size", "On: the seek bars grow and shrink with Text Size too. Off: only Seek Bar Size counts."},
     {"Blur", kFxPage, "yes", "no", false, "Blur the Game", "Blurs the game behind the wheel, as the game's own radio menu does"},
+    {"MenuSounds", kFxPage, "yes", "no", true, "Menu Sounds", "The sounds of the game's own radio menu while the wheel is open"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
-inline bool lookSwitch(int i) { return (kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter; }
+inline bool lookSwitch(int i) { return ((kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter) && i != kSounds; }
 inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip && i != kControlsSize; }  // Blur Strength is part of a look
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
