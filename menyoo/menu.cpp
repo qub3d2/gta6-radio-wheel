@@ -317,7 +317,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
                                            {"Text", "The station, song and artist in the middle"},
                                            {"Seek Bar", "The seek bars: on or off, color, size and opacity"},
                                            {"Controls", "The keys and buttons listed on screen: on or off, where, how large, and which controller's"},
-                                           {"Effects", "The screen filter and slow motion while the wheel is open"},
+                                           {"Effects", "The screen filter, blur and slow motion while the wheel is open"},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse"}};
     uint32_t pages[kPages];
     for (int p = 0; p < kPages; ++p)

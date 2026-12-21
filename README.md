@@ -275,6 +275,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `KeyPrevEpisode` | `Ctrl` | A keyboard key | On Demand: previous episode |
 | `KeyPlayPause` | `Shift` | A keyboard key | On Demand: play or pause |
 | `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
+| `Blur` | `no` | `yes`, `no` | Blurs the game behind the wheel, as the game's own radio menu does |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
 | `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |
@@ -289,6 +290,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
 | `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |
 | `FilterStrength` | 90 | 10 to 100 | How strong the screen filter is |
+| `BlurStrength` | 100 | 10 to 100 | How strong the blur is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
 Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite`, `PadMove` and `PadPower` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.

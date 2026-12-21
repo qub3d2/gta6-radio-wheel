@@ -7,7 +7,7 @@ enum Page { kLogos, kRing, kText, kSeek, kControls, kFxPage, kWheel, kPages };
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kBlurStrength, kNumbers
 };
 struct Number {
     const char* key;
@@ -36,13 +36,14 @@ const Number kNumber[kNumbers] = {
     {"SeekBarOpacity", kSeek, "Seek Bar Opacity", "How solid the seek bars and their times are, in percent", 75, 0, 100, 5},
     {"SeekBarTextSize", kSeek, "Seek Bar Text Size", "Size of the times beside the seek bars, in percent", 100, 50, 200, 5},
     {"ControlsSize", kControls, "Controls Text Size", "Size of the keys and buttons listed on screen, in percent", 100, 50, 200, 5},
+    {"BlurStrength", kFxPage, "Blur Strength", "How strong the blur is, in percent", 100, 10, 100, 10},
 };
 
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSwitches
 };
 struct Switch {
     const char* key;
@@ -73,11 +74,12 @@ const Switch kSwitch[kSwitches] = {
     {"OpenFavorites", kWheel, "yes", "no", false, "Open on Favorites", "Show your favorites first. Scroll down for all stations"},
     {"ShowSeekBar", kSeek, "yes", "no", true, "Show Seek Bars", "The bar with the time into the song and its length, under the song and on the podcast page"},
     {"SeekBarScale", kSeek, "yes", "no", true, "Scale with Text Size", "On: the seek bars grow and shrink with Text Size too. Off: only Seek Bar Size counts."},
+    {"Blur", kFxPage, "yes", "no", false, "Blur the Game", "Blurs the game behind the wheel, as the game's own radio menu does"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
 inline bool lookSwitch(int i) { return (kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter; }
-inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip && i != kControlsSize; }
+inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip && i != kControlsSize; }  // Blur Strength is part of a look
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
 const char* const kAligns[] = {"Left", "Center", "Right"};

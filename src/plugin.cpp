@@ -1764,12 +1764,15 @@ void slowDown(bool on) {
 // the table at rva 0xAB76118; FilterEffect in the ini names another). The natives take the joaat of the name. If Focus
 // itself is on, its effect is already playing: it is left alone, and not stopped with the wheel.
 const Hash kFocusEffect = 0x0CCBB65B;
-Hash g_filterOn = 0;  // the effect started here, 0: none
-Hash g_filterEnding = 0;  // the effect told to finish here; it plays its ending for about a second
+// The blur behind the game's own radio menu is another of those effects: 0x9BE663D3 (its name isn't known; seen in the
+// list of playing effects, head at rva 0xAB76268, while that menu was open). BlurEffect in the ini names another.
+const Hash kBlurEffect = 0x9BE663D3;
 
-Hash filterEffect() {
-    const std::string name = iniGet("RadioWheel", "FilterEffect", "");
-    if (name.empty()) return kFocusEffect;
+// The effect named by an ini key: a name (the natives take its joaat) or the hash itself as 0x and 8 hex digits.
+Hash effectHash(const char* key, Hash usual) {
+    const std::string name = iniGet("RadioWheel", key, "");
+    if (name.empty()) return usual;
+    if (name.size() > 2 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) return static_cast<Hash>(strtoul(name.c_str() + 2, nullptr, 16));
     uint32_t h = 0;
     for (char c : name) {
         h += static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
@@ -1781,43 +1784,59 @@ Hash filterEffect() {
     return h + (h << 15);
 }
 
-// Ends the effect the way Focus ends: the game plays the effect's own ending, then removes it. The native list calls this
-// one FORCE_EXPOSURE_READBACK (a guess there); its code at rva 0x3C088B0 queues the effect player's "finish" command (3).
-// _ANIMPOSTFX_STOP_STACKHASH_POSTFX and _ANIMPOSTFX_STOP_TAG remove the effect at once instead, and turning its strength
-// down makes the colours jump before the brightness follows: a flash.
-void stopFilter() {
-    if (!g_filterOn) return;
-    vh::invoke<void>(0x03A0BBFA38903B3Dull, g_filterOn);
-    g_filterEnding = g_filterOn;
-    g_filterOn = 0;
-}
+// One screen effect played while the wheel is open.
+struct ScreenFx {
+    const char* what;
+    const char* key;  // the ini key that names another effect
+    Hash usual;
+    int strength;     // index in g_num
+    Hash on = 0;      // the effect started here, 0: none
+    Hash ending = 0;  // the effect told to finish here; it plays its ending for about a second
+    ULONGLONG started = 0;
+    float sent = 1;   // the strength the game has; starting the effect sets it to 1
+    bool told = false;
 
-// Called each frame.
-void filterScreen(bool on) {
-    static ULONGLONG started = 0;
-    static float sent = 1;  // the strength the game has; starting the effect sets it to 1
-    if (g_filterEnding && !GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterEnding)) g_filterEnding = 0;
-    if (!on) return stopFilter();
-    if (!g_filterOn) {
-        const Hash effect = filterEffect();
-        // Playing already: Focus itself is on, unless it is the ending of the wheel's last one, which starts over.
-        if (effect != g_filterEnding && GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
-        GRAPHICS::_ANIMPOSTFX_PLAY_TAG(effect);
-        g_filterOn = effect;
-        g_filterEnding = 0;
-        started = GetTickCount64();
-        sent = 1;
+    // Ends the effect the way Focus ends: the game plays the effect's own ending, then removes it. The native list calls
+    // this one FORCE_EXPOSURE_READBACK (a guess there); its code at rva 0x3C088B0 queues the effect player's "finish"
+    // command (3). _ANIMPOSTFX_STOP_STACKHASH_POSTFX and _ANIMPOSTFX_STOP_TAG remove the effect at once instead, and
+    // turning its strength down makes the colours jump before the brightness follows: a flash.
+    void stop() {
+        if (!on) return;
+        vh::invoke<void>(0x03A0BBFA38903B3Dull, on);
+        ending = on;
+        on = 0;
     }
-    if (g_num[kFilterStrength] != sent) {
-        sent = g_num[kFilterStrength];
-        GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(g_filterOn), sent);
+    // Called each frame.
+    void frame(bool want) {
+        if (ending && !GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(ending)) ending = 0;
+        if (!want) return stop();
+        if (!on) {
+            const Hash effect = effectHash(key, usual);
+            // Playing already: the game's own (Focus is on), unless it is the ending of the wheel's last one, which starts over.
+            if (effect != ending && GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(effect)) return;
+            GRAPHICS::_ANIMPOSTFX_PLAY_TAG(effect);
+            on = effect;
+            ending = 0;
+            started = GetTickCount64();
+            sent = 1;
+        }
+        if (g_num[strength] != sent) {
+            sent = g_num[strength];
+            GRAPHICS::_ANIMPOSTFX_SET_STRENGTH(static_cast<int>(on), sent);
+        }
+        if (!told && GetTickCount64() - started > 500) {
+            told = true;
+            logf("%s: effect %08X %s", what, static_cast<unsigned>(on),
+                 GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(on) ? "plays" : "was started but isn't playing");
+        }
     }
-    static bool told = false;
-    if (!told && GetTickCount64() - started > 500) {
-        told = true;
-        logf("filter: effect %08X %s", static_cast<unsigned>(g_filterOn),
-             GRAPHICS::_ANIMPOSTFX_IS_STACKHASH_PLAYING(g_filterOn) ? "plays" : "was started but isn't playing");
-    }
+};
+ScreenFx g_filter{"filter", "FilterEffect", kFocusEffect, kFilterStrength};
+ScreenFx g_blur{"blur", "BlurEffect", kBlurEffect, kBlurStrength};
+
+void stopFilter() {
+    g_filter.stop();
+    g_blur.stop();
 }
 
 // The controller's way in: hold LB, then D-pad Left (PadComboHold, PadComboPress). Alone, LB is the game's weapon wheel
@@ -2289,7 +2308,8 @@ void scriptMain() {
                 pods = false;
             }
         }
-        filterScreen(open && g_on[kFilter]);
+        g_filter.frame(open && g_on[kFilter]);
+        g_blur.frame(open && g_on[kBlur]);
         // Tells the Custom Radio mod when Custom is on the headphones, so it plays there too (radiolink.h)
         static ULONGLONG linkAt = 0;
         if (GetTickCount64() >= linkAt) {
