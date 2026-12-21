@@ -284,9 +284,8 @@ void loadSettings() {
         if (iniGet("RadioWheel", w.key, "").empty()) iniSet("RadioWheel", w.key, w.def ? w.on : w.off);
     for (const Number& v : kNumber)
         if (iniGet("RadioWheel", v.key, "").empty()) iniSet("RadioWheel", v.key, std::to_string(v.def).c_str());
-    if (iniGet("RadioWheel", "RingColor", "").empty()) iniSet("RadioWheel", "RingColor", "blue");  // a name or RRGGBB
-    if (iniGet("RadioWheel", "TextColor", "").empty()) iniSet("RadioWheel", "TextColor", "white");  // likewise
-    if (iniGet("RadioWheel", "Font", "").empty()) iniSet("RadioWheel", "Font", "game");
+    for (int i = 0; i < kLookTexts; ++i)
+        if (iniGet("RadioWheel", kLookText[i], "").empty()) iniSet("RadioWheel", kLookText[i], kLookTextDef[i]);
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
@@ -776,8 +775,9 @@ struct Slot {
 };
 
 float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLength in seconds
-uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF;  // RingColor, TextColor
+uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF, g_seekRgb = 0xFFFFFF;  // RingColor, TextColor, SeekBarColor
 bool g_ringLogo = false;  // RingColor=logo
+bool g_seekRing = true;   // SeekBarColor=ring
 WheelFont g_font;  // Font
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texOff = -1, g_texStar = -1;
@@ -1318,9 +1318,11 @@ void loadLook() {
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
-    g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "").c_str(), "logo") == 0;
+    g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "logo").c_str(), "logo") == 0;
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
     g_textRgb = iniColor("TextColor", "white", 0xFFFFFF);
+    g_seekRing = _stricmp(iniGet("RadioWheel", "SeekBarColor", "ring").c_str(), "ring") == 0;
+    g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
     {
         const std::string style = iniGet("RadioWheel", "PadStyle", "auto");
         g_padStyle = _stricmp(style.c_str(), "xbox") == 0 ? 1 : _stricmp(style.c_str(), "playstation") == 0 || _stricmp(style.c_str(), "ps") == 0 ? 2 : 0;
@@ -1528,14 +1530,15 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     controls->insert(controls->begin(), hints.begin(), hints.end());
     hints.clear();
     if (g_podMem[ep].done) hints.push_back("Finished");
-    const float bar = len > 0 ? step * 1.15f : 0, hint = fine * 1.25f;
+    const bool seek = len > 0 && g_on[kSeekBar];
+    const float bar = seek ? step * 1.15f : 0, hint = fine * 1.25f;
     float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
     for (auto& t : lines) {
         wheelText(t, cx, y, size, room, opacity);
         y += step;
     }
-    if (len > 0) {
-        seekBar(cx, y, room, size, at, len, ringRgb(s), playing, opacity);
+    if (seek) {
+        seekBar(cx, y, room, size, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, opacity);
         y += bar;
     }
     y += (hint - step) / 2;
@@ -1715,7 +1718,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         wheelText(t, cx, y, 0.032f * g_num[kTextSize], room, shown * g_num[kTextOpacity]);
         y += step;
     }
-    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, 0.032f * g_num[kTextSize], at, len, ringRgb(s), true, shown * g_num[kTextOpacity]);
+    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, 0.032f * g_num[kTextSize], at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kTextOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.

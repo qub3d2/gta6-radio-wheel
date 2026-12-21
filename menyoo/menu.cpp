@@ -72,8 +72,18 @@ void onRingLogo(uintptr_t) {
     set("RingColor", "logo");
     g_api->notify("Radio Wheel", "Ring Color", "Match the Logo");
 }
+void onSeekRing(uintptr_t) {
+    set("SeekBarColor", "ring");
+    g_api->notify("Radio Wheel", "Seek Bar Color", "Match the Ring");
+}
 void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
 void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
+void onSeekColor(uintptr_t i) { setColor("SeekBarColor", "Seek Bar Color", i); }
+// Menyoo's pages have no row to type into: a colour of one's own is written into the file.
+void onCustomColor(uintptr_t i) {
+    g_api->notify("Radio Wheel", "Custom color",
+                  (std::string("Write its hex code into mods\\RadioWheel.ini, as ") + kLookText[i] + "=FF5FA8.").c_str());
+}
 void onPadStyle(uintptr_t i) {
     std::string a = kPadStyles[i];
     for (char& ch : a) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
@@ -91,11 +101,9 @@ void onAlign(uintptr_t i) {
 void onReset(uintptr_t) {
     for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
     for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
-    set("RingColor", "blue");
-    set("TextColor", "white");
+    for (int i = 0; i < kLookTexts; ++i) set(kLookText[i], kLookTextDef[i]);
     set("ControlsAlign", "right");
     set("PadStyle", "auto");
-    set("Font", "game");
     set("MouseScale", "1.0");
     set("Key", "Z");
     for (auto& k : kPadKeys) set(k[0], k[1]);
@@ -109,9 +117,9 @@ void onCombo(uintptr_t i) {
     g_api->notify("Radio Wheel", "Controller Combo", t.c_str());
 }
 
-// ---- looks: mods\RadioWheel\looks\<name>.ini ----
+// ---- presets: the ones in settings.h, then the saved ones, mods\RadioWheel\looks\<name>.ini ----
 std::string g_looks;  // that folder, with a trailing backslash
-std::vector<std::string> g_lookNames;  // [0] is the defaults
+std::vector<std::string> g_lookNames;  // kPreset, then the saved ones
 
 std::string lookGet(const std::string& file, const char* key) {
     char b[64];
@@ -125,31 +133,30 @@ template <class F> void eachLookKey(F fn) {
         if (lookSwitch(i)) fn(kSwitch[i].key, kSwitch[i].def ? kSwitch[i].on : kSwitch[i].off);
     for (int i = 0; i < kNumbers; ++i)
         if (lookNumber(i)) fn(kNumber[i].key, std::to_string(kNumber[i].def));
-    for (int i = 0; i < 3; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
+    for (int i = 0; i < kLookTexts; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
 }
 
 void onLoadLook(uintptr_t i) {
     const std::string file = g_looks + g_lookNames[i] + ".ini";
     eachLookKey([&](const char* key, const std::string& def) {
-        if (i == 0) return set(key, def);
-        const std::string v = lookGet(file, key);
+        const std::string v = i < static_cast<uintptr_t>(kPresets) ? presetValue(kPreset[i], key) : lookGet(file, key);
         set(key, v.empty() ? def : v);
     });
-    g_api->notify("Radio Wheel", "Look", (g_lookNames[i] + ". Use Reload Plugins to refresh these pages.").c_str());
+    g_api->notify("Radio Wheel", "Preset", (g_lookNames[i] + ". Use Reload Plugins to refresh these pages.").c_str());
 }
 
 void onSaveLook(uintptr_t) {
     CreateDirectoryA(g_looks.c_str(), nullptr);
     std::string name;
     for (int n = 1; n < 100 && name.empty(); ++n) {
-        const std::string t = "My Look " + std::to_string(n);
+        const std::string t = "My Preset " + std::to_string(n);
         if (GetFileAttributesA((g_looks + t + ".ini").c_str()) == INVALID_FILE_ATTRIBUTES) name = t;
     }
-    if (name.empty()) return g_api->notify("Radio Wheel", "Not saved", "There are 99 saved looks already.");
+    if (name.empty()) return g_api->notify("Radio Wheel", "Not saved", "There are 99 saved presets already.");
     const std::string file = g_looks + name + ".ini";
     bool ok = true;
     eachLookKey([&](const char* key, const std::string& def) { ok &= WritePrivateProfileStringA("Look", key, get(key, def.c_str()).c_str(), file.c_str()) != 0; });
-    g_api->notify("Radio Wheel", ok ? "Look saved" : "Not saved",
+    g_api->notify("Radio Wheel", ok ? "Preset saved" : "Not saved",
                   ok ? (name + ". Rename the file in mods\\RadioWheel\\looks if you like; Reload Plugins lists it.").c_str()
                      : "The looks folder could not be written.");
 }
@@ -262,22 +269,19 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     uint32_t menu = api->register_submenu("Radio Wheel", "Logos, ring color, text and key of the radio wheel");
     if (!menu) return -3;
     g_looks = g_ini.substr(0, g_ini.size() - 4) + "\\looks\\";  // mods\RadioWheel\looks
-    CreateDirectoryA(g_looks.c_str(), nullptr);
-    const std::string gtaV = g_looks + "GTA V.ini";
-    if (GetFileAttributesA(gtaV.c_str()) == INVALID_FILE_ATTRIBUTES)
-        for (auto& k : kGtaVLook) WritePrivateProfileStringA("Look", k[0], k[1], gtaV.c_str());
-    if (uint32_t looks = api->register_child_submenu(menu, "Looks", "Saved looks to switch between, GTA V's among them")) {
-        api->add_action(looks, "Save Current Look", "Saves how the wheel looks now as My Look 1, 2 and so on", onSaveLook, 0);
-        g_lookNames = {"Default"};
+    if (uint32_t looks = api->register_child_submenu(menu, "Presets", "Whole sets of settings to switch between, GTA V's among them, and your own")) {
+        api->add_action(looks, "Save Current Settings", "Saves how the wheel looks now as My Preset 1, 2 and so on", onSaveLook, 0);
+        g_lookNames.clear();
+        for (const Preset& p : kPreset) g_lookNames.push_back(p.name);
         WIN32_FIND_DATAA d;
         HANDLE f = FindFirstFileA((g_looks + "*.ini").c_str(), &d);
         for (BOOL more = f != INVALID_HANDLE_VALUE; more && g_lookNames.size() < 100; more = FindNextFileA(f, &d)) {
-            std::string n = d.cFileName;
-            g_lookNames.push_back(n.substr(0, n.size() - 4));
+            const std::string n = std::string(d.cFileName).substr(0, strlen(d.cFileName) - 4);
+            if (!isPresetName(n)) g_lookNames.push_back(n);
         }
         if (f != INVALID_HANDLE_VALUE) FindClose(f);
         for (uintptr_t i = 0; i < g_lookNames.size(); ++i)
-            api->add_action(looks, g_lookNames[i].c_str(), i ? "Use this look" : "The wheel's own look", onLoadLook, i);
+            api->add_action(looks, g_lookNames[i].c_str(), i < static_cast<uintptr_t>(kPresets) ? kPreset[i].about : "Use this saved preset", onLoadLook, i);
     }
     g_stationsFile = g_ini.substr(0, g_ini.size() - 4) + "\\stations.txt";
     if (uint32_t stations = api->register_child_submenu(menu, "Stations", "Favorites, order and hidden stations")) {
@@ -320,6 +324,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         api->add_action(colors, "Match the Logo", "The main color of the selected station's logo", onRingLogo, 0);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this ring color", onRingColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 0);
     }
     if (uint32_t fonts = api->register_child_submenu(pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts")) {
         WIN32_FIND_DATAA d;
@@ -330,9 +335,17 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         for (uintptr_t i = 0; i < g_fonts.size(); ++i)
             api->add_action(fonts, i ? g_fonts[i].c_str() : "Game Font", "Use this font on the wheel", onFont, i);
     }
-    if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text"))
+    if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text")) {
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);
+    }
+    if (uint32_t colors = api->register_child_submenu(pages[kText], "Seek Bar Color", "The color of the seek bars")) {
+        api->add_action(colors, "Match the Ring", "The color the station's ring has", onSeekRing, 0);
+        for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
+            api->add_action(colors, kColors[i], "Use this seek bar color", onSeekColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 2);
+    }
     if (uint32_t aligns = api->register_child_submenu(pages[kText], "Controls Position", "Where the lines of controls go"))
         for (uintptr_t i = 0; i < 3; ++i)
             api->add_action(aligns, kAligns[i], i == 1 ? "Centered under the wheel" : "In that bottom corner of the screen", onAlign, i);

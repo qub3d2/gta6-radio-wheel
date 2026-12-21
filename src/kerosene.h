@@ -14,12 +14,25 @@ const char kVersion[] = "0.11.2";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], ringRow, textRow, fontRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
-bool stale;  // the stations and looks pages are to be listed again
+bool stale;  // the stations and presets pages are to be listed again
 
 const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
-const char* const kRingColors[] = {"Match the Logo", "Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
+// The colour settings: a list of the named colours, with the setting's own word first (the ring: its logo's colour;
+// the seek bars: the ring's) and Custom last, and under it a row to type Custom's hex code into. The code typed last is
+// kept in the ini as <key>Custom, so picking Custom brings it back.
+struct ColorRow {
+    const char *key, *label, *about, *own, *ownLabel;  // own: that word in the ini, or null
+    Page page;
+    KeroItem list, hex;
+    std::vector<const char*> names;
+};
+ColorRow colorRow[] = {
+    {"RingColor", "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", "logo", "Match the Logo", kRing},
+    {"TextColor", "Text Color", "The color of all the text.", nullptr, nullptr, kText},
+    {"SeekBarColor", "Seek Bar Color", "The color of the seek bars. Match the Ring: the color the station's ring has.", "ring", "Match the Ring", kText},
+};
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
 const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
                                   {"RB", "Left"}, {"RB", "Right"}, {"Back", "Left"}, {"LS", "RS"}};
@@ -31,7 +44,7 @@ const char* const kPadKeys[][2] = {{"PadComboHold", "LB"}, {"PadComboPress", "Le
 // The game's own, some that come with Windows, and the files in RadioWheel\fonts.
 std::vector<std::string> fonts;
 std::vector<const char*> fontNames;
-std::vector<std::string> looks;  // [0] is the defaults
+std::vector<std::string> looks;  // the presets: kPreset, then the saved ones
 StationPrefs listed;             // as the stations page shows them
 
 std::string get(const char* key, const char* def) { return iniGet("RadioWheel", key, def); }
@@ -64,9 +77,19 @@ int numberNow(int i) {
     if (end == t.c_str()) v = n.def;
     return static_cast<int>(v < n.min ? n.min : v > n.max ? n.max : v);
 }
-int ringNow() {
-    const std::string v = get("RingColor", "blue");
-    return _stricmp(v.c_str(), "logo") == 0 ? 0 : indexOf(kColors, v, 0) + 1;
+std::string colorCustom(const ColorRow& r) {
+    const std::string now = hexCode(get(r.key, "")), kept = hexCode(get((std::string(r.key) + "Custom").c_str(), ""));
+    return !now.empty() ? now : !kept.empty() ? kept : "FFFFFF";
+}
+int colorNow(const ColorRow& r) {
+    const std::string v = get(r.key, lookTextDef(r.key));
+    if (r.own && _stricmp(v.c_str(), r.own) == 0) return 0;
+    const int i = indexOf(kColors, v, -1);
+    return i < 0 ? static_cast<int>(r.names.size()) - 1 : i + (r.own ? 1 : 0);
+}
+void colorShow(ColorRow& r) {
+    api->item_set_list(ctx, r.list, colorNow(r));
+    if (r.hex && KEROSENE_API_HAS(api, item_set_text)) api->item_set_text(ctx, r.hex, ("#" + colorCustom(r)).c_str());
 }
 int fontNow() {
     const std::string v = get("Font", "game");
@@ -90,12 +113,11 @@ void later(const char* label, KeroJobFn fn, void* user) {
     if (api->post_job(ctx, label, fn, user) != KEROSENE_OK) fn(user);
 }
 
-// Shows what the ini holds, after a look or the defaults changed many settings at once.
+// Shows what the ini holds, after a preset or the defaults changed many settings at once.
 void refresh() {
     for (int i = 0; i < kSwitches; ++i) api->item_set_toggle(ctx, switchRow[i], switchOn(i));
     for (int i = 0; i < kNumbers; ++i) api->item_set_int(ctx, numberRow[i], numberNow(i));
-    api->item_set_list(ctx, ringRow, ringNow());
-    api->item_set_list(ctx, textRow, indexOf(kColors, get("TextColor", "white"), 1));
+    for (ColorRow& r : colorRow) colorShow(r);
     api->item_set_list(ctx, fontRow, fontNow());
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
@@ -109,8 +131,27 @@ void KEROSENE_CALL onSwitch(void* user, int32_t on) {
     set(w.key, on ? w.on : w.off);
 }
 void KEROSENE_CALL onNumber(void* user, int32_t v) { set(kNumber[reinterpret_cast<uintptr_t>(user)].key, std::to_string(v)); }
-void KEROSENE_CALL onRing(void*, int32_t i) { set("RingColor", i <= 0 ? "logo" : lower(kColors[i - 1])); }
-void KEROSENE_CALL onText(void*, int32_t i) { set("TextColor", lower(kColors[i])); }
+void KEROSENE_CALL onColor(void* user, int32_t i) {
+    ColorRow& r = colorRow[reinterpret_cast<uintptr_t>(user)];
+    const int named = i - (r.own ? 1 : 0);
+    const std::string was = hexCode(get(r.key, ""));  // a code written into the ini by hand is kept for Custom too
+    if (!was.empty()) set((std::string(r.key) + "Custom").c_str(), was);
+    if (r.own && i <= 0) set(r.key, r.own);
+    else if (named >= 0 && named < 10) set(r.key, lower(kColors[named]));
+    else set(r.key, colorCustom(r));
+    colorShow(r);
+}
+void KEROSENE_CALL onHex(void* user, const char* text) {
+    ColorRow& r = colorRow[reinterpret_cast<uintptr_t>(user)];
+    const std::string code = hexCode(text ? text : "");
+    if (code.empty()) {
+        say("that isn't a hex color code. Six digits, like FF5FA8");
+        return colorShow(r);
+    }
+    set((std::string(r.key) + "Custom").c_str(), code);
+    set(r.key, code);
+    colorShow(r);
+}
 void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
@@ -130,9 +171,7 @@ void KEROSENE_CALL onPreview(void*, int32_t on) { g_keroPreview = on != 0; }
 void KEROSENE_CALL onResetJob(void*) {
     for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
     for (const Number& v : kNumber) set(v.key, std::to_string(v.def));
-    set("RingColor", "blue");
-    set("TextColor", "white");
-    set("Font", "game");
+    for (int i = 0; i < kLookTexts; ++i) set(kLookText[i], kLookTextDef[i]);
     set("MouseScale", "1.0");
     set("ControlsAlign", "right");
     set("PadStyle", "auto");
@@ -143,14 +182,14 @@ void KEROSENE_CALL onResetJob(void*) {
 }
 void KEROSENE_CALL onReset(void* user) { later("Restoring the wheel's defaults", onResetJob, user); }
 
-// ---- looks: mods\RadioWheel\looks\<name>.ini ----
+// ---- presets: the ones in settings.h, then the saved ones, mods\RadioWheel\looks\<name>.ini ----
 std::string looksDir() { return g_dir + "RadioWheel\\looks\\"; }
 template <class F> void eachLookKey(F fn) {
     for (int i = 0; i < kSwitches; ++i)
         if (lookSwitch(i)) fn(kSwitch[i].key, std::string(kSwitch[i].def ? kSwitch[i].on : kSwitch[i].off));
     for (int i = 0; i < kNumbers; ++i)
         if (lookNumber(i)) fn(kNumber[i].key, std::to_string(kNumber[i].def));
-    for (int i = 0; i < 3; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
+    for (int i = 0; i < kLookTexts; ++i) fn(kLookText[i], std::string(kLookTextDef[i]));
 }
 void KEROSENE_CALL onLoadLookJob(void* user) {
     const size_t i = reinterpret_cast<uintptr_t>(user);
@@ -158,21 +197,22 @@ void KEROSENE_CALL onLoadLookJob(void* user) {
     const std::string file = looksDir() + looks[i] + ".ini";
     eachLookKey([&](const char* key, const std::string& def) {
         char b[64] = "";
-        if (i) GetPrivateProfileStringA("Look", key, "", b, sizeof b, file.c_str());
-        set(key, *b ? b : def);
+        if (i >= kPresets) GetPrivateProfileStringA("Look", key, "", b, sizeof b, file.c_str());
+        const std::string v = i < kPresets ? presetValue(kPreset[i], key) : std::string(b);
+        set(key, v.empty() ? def : v);
     });
     refresh();
-    say("look: " + looks[i]);
+    say("preset: " + looks[i]);
 }
-void KEROSENE_CALL onLoadLook(void* user) { later("Loading a look", onLoadLookJob, user); }
+void KEROSENE_CALL onLoadLook(void* user) { later("Loading a preset", onLoadLookJob, user); }
 void KEROSENE_CALL onSaveLookJob(void*) {
     CreateDirectoryA(looksDir().c_str(), nullptr);
     std::string name;
     for (int n = 1; n < 100 && name.empty(); ++n) {
-        const std::string t = "My Look " + std::to_string(n);
+        const std::string t = "My Preset " + std::to_string(n);
         if (GetFileAttributesA((looksDir() + t + ".ini").c_str()) == INVALID_FILE_ATTRIBUTES) name = t;
     }
-    if (name.empty()) return say("not saved: there are 99 saved looks already");
+    if (name.empty()) return say("not saved: there are 99 saved presets already");
     const std::string file = looksDir() + name + ".ini";
     bool ok = true;
     eachLookKey([&](const char* key, const std::string& def) {
@@ -181,7 +221,7 @@ void KEROSENE_CALL onSaveLookJob(void*) {
     stale = true;
     say(ok ? "saved as " + name + " (rename the file in mods\\RadioWheel\\looks if you like)" : "the looks folder could not be written");
 }
-void KEROSENE_CALL onSaveLook(void* user) { later("Saving a look", onSaveLookJob, user); }
+void KEROSENE_CALL onSaveLook(void* user) { later("Saving a preset", onSaveLookJob, user); }
 
 // ---- stations: mods\RadioWheel\stations.txt ----
 const char* const kStates[] = {"Shown", "Favorite", "Hidden"};
@@ -233,20 +273,21 @@ void listPages() {
     api->add_action(ctx, stationsPage, "Show All Hidden", "Puts every hidden station back on the wheel.", onShowAll, nullptr);
     api->add_action(ctx, stationsPage, "Reset Stations", "The game's order, no favorites, nothing hidden. Can't be undone.", onStationsReset, nullptr);
 
-    api->add_action(ctx, looksPage, "Save Current Look", "Saves how the wheel looks now as My Look 1, 2 and so on.", onSaveLook, nullptr);
-    looks = {"Default"};
+    api->add_action(ctx, looksPage, "Save Current Settings", "Saves how the wheel looks now as My Preset 1, 2 and so on.", onSaveLook, nullptr);
+    looks.clear();
+    for (const Preset& p : kPreset) looks.push_back(p.name);
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((looksDir() + "*.ini").c_str(), &d);
     for (BOOL more = f != INVALID_HANDLE_VALUE; more && looks.size() < 100; more = FindNextFileA(f, &d)) {
-        const std::string n = d.cFileName;
-        looks.push_back(n.substr(0, n.size() - 4));
+        const std::string n = std::string(d.cFileName).substr(0, strlen(d.cFileName) - 4);
+        if (!isPresetName(n)) looks.push_back(n);
     }
     if (f != INVALID_HANDLE_VALUE) FindClose(f);
     for (size_t i = 0; i < looks.size(); ++i)
-        api->add_action(ctx, looksPage, looks[i].c_str(), i ? "Use this saved look." : "The wheel as it comes.", onLoadLook, reinterpret_cast<void*>(i));
+        api->add_action(ctx, looksPage, looks[i].c_str(), i < kPresets ? kPreset[i].about : "Use this saved preset.", onLoadLook, reinterpret_cast<void*>(i));
 }
 
-// What the two pages were listed from: stations.txt's time of saving and the names of the looks. Listing the pages
+// What the two pages were listed from: stations.txt's time of saving and the names of the saved presets. Listing the pages
 // again on every opening of the menu made Kerosene stall for a moment, so they are only listed again when this differs.
 std::string filesNow() {
     std::string t;
@@ -300,12 +341,12 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
                                            {"Wheel", "Size, position, background, slow motion, key and mouse."}};
     KeroMenu pages[kPages];
     for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, titles[p][0]);
-    looksPage = a->menu_create(c, "Looks");
+    looksPage = a->menu_create(c, "Presets");
     stationsPage = a->menu_create(c, "Stations");
     if (!root || !looksPage || !stationsPage) return KEROSENE_ERROR;
     previewRow = a->add_toggle(c, root, "Show the Wheel", "Shows the wheel while this menu is open, so you see what each setting does. "
                                "While the menu is open the wheel's key doesn't open it.", g_keroPreview.load(), onPreview, nullptr);
-    a->add_link(c, root, "Looks", "Saved looks to switch between, GTA V's among them.", looksPage);
+    a->add_link(c, root, "Presets", "Whole sets of settings to switch between, GTA V's among them, and your own.", looksPage);
     a->add_link(c, root, "Stations", "Favorites and hidden stations.", stationsPage);
     for (int p = 0; p < kPages; ++p) a->add_link(c, root, titles[p][0], titles[p][1], pages[p]);
     a->add_action(c, root, "Reset to Defaults", "Puts every radio wheel setting back, the key included.", onReset, nullptr);
@@ -317,8 +358,18 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         const char* fmt = i == kFadeTime ? "%d ms" : i == kSkip ? "%d s" : "%d%%";
         numberRow[i] = a->add_int(c, pages[n.page], n.label, n.about, numberNow(static_cast<int>(i)), n.min, n.max, n.step, fmt, onNumber, reinterpret_cast<void*>(i));
     }
-    ringRow = a->add_list(c, pages[kRing], "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", kRingColors, 11, ringNow(), onRing, nullptr);
-    textRow = a->add_list(c, pages[kText], "Text Color", "The color of all the text.", kColors, 10, indexOf(kColors, get("TextColor", "white"), 1), onText, nullptr);
+    for (uintptr_t i = 0; i < sizeof colorRow / sizeof *colorRow; ++i) {
+        ColorRow& r = colorRow[i];
+        r.names.clear();
+        if (r.own) r.names.push_back(r.ownLabel);
+        r.names.insert(r.names.end(), std::begin(kColors), std::end(kColors));
+        r.names.push_back("Custom");
+        r.list = a->add_list(c, pages[r.page], r.label, r.about, r.names.data(), static_cast<uint32_t>(r.names.size()), colorNow(r), onColor, reinterpret_cast<void*>(i));
+        r.hex = 0;
+        if (KEROSENE_API_HAS(a, add_text_input) && a->add_text_input)
+            r.hex = a->add_text_input(c, pages[r.page], (std::string("Custom ") + r.label).c_str(), "A color of your own, as a hex code: six digits, like FF5FA8.",
+                                      "Hex color code, like FF5FA8", ("#" + colorCustom(r)).c_str(), onHex, reinterpret_cast<void*>(i));
+    }
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);
@@ -333,10 +384,6 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
     comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
 
-    CreateDirectoryA(looksDir().c_str(), nullptr);
-    const std::string gtaV = looksDir() + "GTA V.ini";
-    if (GetFileAttributesA(gtaV.c_str()) == INVALID_FILE_ATTRIBUTES)
-        for (auto& k : kGtaVLook) WritePrivateProfileStringA("Look", k[0], k[1], gtaV.c_str());
     listed.clear();
     looks.clear();
     listPages();

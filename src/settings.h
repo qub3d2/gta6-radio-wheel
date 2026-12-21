@@ -1,5 +1,6 @@
 // The look settings in RadioWheel.ini, shared by the wheel (src/plugin.cpp) and its Menyoo page (menyoo/menu.cpp).
 #pragma once
+#include <string>
 
 enum Page { kLogos, kRing, kText, kWheel, kPages };
 
@@ -15,21 +16,21 @@ struct Number {
     int def, min, max, step;
 };
 const Number kNumber[kNumbers] = {
-    {"UnselectedOpacity", kLogos, "Unselected Opacity", "How solid the other stations' logos are, in percent", 80, 0, 100, 5},
+    {"UnselectedOpacity", kLogos, "Unselected Opacity", "How solid the other stations' logos are, in percent", 35, 0, 100, 5},
     {"SelectedOpacity", kLogos, "Selected Opacity", "How solid the selected station's logo is, in percent", 100, 0, 100, 5},
     {"UnselectedSize", kLogos, "Unselected Size", "Size of the other stations' logos, in percent", 100, 50, 150, 5},
     {"SelectedSize", kLogos, "Selected Size", "Size of the selected station's logo, in percent", 100, 50, 200, 5},
     {"RingThickness", kRing, "Ring Thickness", "In percent. 0: no ring", 100, 0, 300, 25},
-    {"TextSize", kText, "Text Size", "In percent", 100, 50, 200, 5},
+    {"TextSize", kText, "Text Size", "In percent", 90, 50, 200, 5},
     {"TextSpacing", kText, "Line Spacing", "Distance between the lines, in percent", 100, 80, 200, 5},
-    {"TextOpacity", kText, "Text Opacity", "In percent", 100, 0, 100, 5},
-    {"WheelSize", kWheel, "Wheel Size", "Size of the whole wheel without its text, in percent", 100, 60, 115, 5},
+    {"TextOpacity", kText, "Text Opacity", "In percent", 75, 0, 100, 5},
+    {"WheelSize", kWheel, "Wheel Size", "Size of the whole wheel without its text, in percent", 110, 60, 115, 5},
     {"WheelX", kWheel, "Left / Right", "Where the middle is, in percent of the screen. 50: centered", 50, 25, 75, 1},
-    {"WheelY", kWheel, "Up / Down", "Where the middle is, in percent of the screen. Higher is lower down", 46, 30, 70, 1},
-    {"BackgroundDim", kWheel, "Background Darkness", "How much the game darkens behind the wheel, in percent", 35, 0, 90, 5},
+    {"WheelY", kWheel, "Up / Down", "Where the middle is, in percent of the screen. Higher is lower down", 47, 30, 70, 1},
+    {"BackgroundDim", kWheel, "Background Darkness", "How much the game darkens behind the wheel, in percent", 0, 0, 90, 5},
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
     {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
-    {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 100, 10, 100, 10},
+    {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
     {"SkipLength", kWheel, "Podcast Skip", "How far one skip goes back or forward, in seconds", 15, 5, 60, 5},
 };
 
@@ -48,14 +49,14 @@ struct Switch {
 };
 const Switch kSwitch[kSwitches] = {
     {"LogoShape", kLogos, "round", "square", true, "Round Logos", "On: round logos. Off: square logos."},
-    {"LogoColor", kLogos, "color", "bw", true, "Color Logos", "On: logos in color. Off: black and white."},
+    {"LogoColor", kLogos, "color", "bw", true, "Color Logos", "On: logos in color. Off: two-tone, black and white."},
     {"ShowStation", kText, "yes", "no", true, "Show Station Name", "Show the station's name in the middle"},
     {"ShowTitle", kText, "yes", "no", true, "Show Song Title", "Show the song's title in the middle"},
     {"ShowArtist", kText, "yes", "no", true, "Show Artist", "Show the artist (or the show, on talk radio) in the middle"},
     {"StationCase", kText, "caps", "normal", true, "Station Name in Caps", "On: STATION NAME. Off: Station Name."},
-    {"TitleCase", kText, "caps", "normal", true, "Song Title in Caps", "On: SONG TITLE. Off: Song Title."},
+    {"TitleCase", kText, "caps", "normal", false, "Song Title in Caps", "On: SONG TITLE. Off: Song Title."},
     {"ArtistCase", kText, "caps", "normal", true, "Artist in Caps", "On: ARTIST. Off: Artist."},
-    {"ArtistFirst", kText, "yes", "no", false, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
+    {"ArtistFirst", kText, "yes", "no", true, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
     {"TextOutline", kText, "yes", "no", true, "Text Outline", "The black outline around the text"},
     {"PadCombo", kWheel, "yes", "no", true, "Controller Combo", "Hold LB, then D-pad Left (or the buttons chosen under Controller Combo) to open the wheel"},
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
@@ -67,26 +68,73 @@ const Switch kSwitch[kSwitches] = {
     {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},
     {"EditStations", kWheel, "yes", "no", true, "Edit on the Wheel", "Left click: favorite. Hold right click and move: reorder. Controller: Y and X"},
     {"OpenFavorites", kWheel, "yes", "no", false, "Open on Favorites", "Show your favorites first. Scroll down for all stations"},
-    {"ShowSeekBar", kText, "yes", "no", true, "Show Song Progress", "A bar with the time into the song and its length, under the song"},
+    {"ShowSeekBar", kText, "yes", "no", true, "Show Seek Bars", "The bar with the time into the song and its length, under the song and on the podcast page"},
 };
 
-// What a saved look (mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
+// What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
 inline bool lookSwitch(int i) { return kSwitch[i].page != kWheel || i == kFilter; }
 inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
 const char* const kAligns[] = {"Left", "Center", "Right"};
 const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation"};
-const char* const kLookText[] = {"RingColor", "TextColor", "Font"};  // the other look settings, with their defaults:
-const char* const kLookTextDef[] = {"blue", "white", "game"};
+// The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
+// TextColor: a name or RRGGBB. SeekBarColor: ring (the ring's colour), a name or RRGGBB.
+const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font"};
+const char* const kLookTextDef[] = {"logo", "white", "ring", "game"};
+const int kLookTexts = 4;
+inline const char* lookTextDef(const char* key) {
+    for (int i = 0; i < kLookTexts; ++i)
+        if (_stricmp(kLookText[i], key) == 0) return kLookTextDef[i];
+    return "";
+}
 
-// After GTA V's radio wheel, as near as these settings get. Anything left out keeps its default.
-const char* const kGtaVLook[][2] = {
-    {"LogoShape", "round"},   {"LogoColor", "color"},     {"UnselectedOpacity", "75"}, {"SelectedOpacity", "100"},
-    {"UnselectedSize", "100"}, {"SelectedSize", "110"},    {"RingThickness", "75"},     {"RingColor", "white"},
-    {"TextColor", "white"},   {"Font", "game"},           {"ShowStation", "yes"},      {"ShowTitle", "yes"},
-    {"ShowArtist", "yes"},    {"StationCase", "normal"},  {"TitleCase", "normal"},     {"ArtistCase", "normal"},
-    {"ArtistFirst", "yes"},   {"TextOutline", "yes"},     {"TextSize", "100"},         {"TextSpacing", "100"},
-    {"TextOpacity", "100"},   {"WheelSize", "100"},       {"WheelX", "50"},            {"WheelY", "50"},
-    {"BackgroundDim", "40"},  {"FadeTime", "100"},        {"Filter", "yes"},           {"FilterStrength", "100"},
+// The presets that come with the wheel: the defaults, then `base`, then `extra`, each a list of Key=Value; the later
+// one wins. A file in mods\RadioWheel\looks with the name of one of these is not listed.
+struct Preset {
+    const char *name, *about, *base, *extra;
 };
+// After GTA V's radio wheel, as near as these settings get.
+const char kGtaVPreset[] =
+    "LogoShape=round;LogoColor=bw;UnselectedOpacity=35;SelectedOpacity=100;UnselectedSize=100;SelectedSize=110;"
+    "RingThickness=75;RingColor=white;TextColor=white;SeekBarColor=ring;Font=game;ShowStation=yes;ShowTitle=yes;"
+    "ShowArtist=yes;StationCase=normal;TitleCase=normal;ArtistCase=caps;ArtistFirst=yes;TextOutline=yes;TextSize=100;"
+    "TextSpacing=100;TextOpacity=100;WheelSize=100;WheelX=50;WheelY=47;BackgroundDim=40;FadeTime=100;Filter=yes;"
+    "FilterStrength=100;";
+const Preset kPreset[] = {
+    {"Default", "The wheel as it comes.", "", ""},
+    {"Round Color Logos", "Round logos in color.", "", "LogoShape=round;LogoColor=color;UnselectedOpacity=35;"},
+    {"Square Color Logos", "Square logos in color.", "", "LogoShape=square;LogoColor=color;UnselectedOpacity=35;"},
+    {"Round Two-Tone Logos", "Round logos in black and white.", "", "LogoShape=round;LogoColor=bw;UnselectedOpacity=35;"},
+    {"Square Two-Tone Logos", "Square logos in black and white.", "", "LogoShape=square;LogoColor=bw;UnselectedOpacity=35;"},
+    {"GTA V", "After GTA V's radio wheel, with seek bars.", kGtaVPreset, "ShowSeekBar=yes;"},
+    {"GTA V, No Seek Bars", "After GTA V's radio wheel, without seek bars.", kGtaVPreset, "ShowSeekBar=no;"},
+};
+const int kPresets = sizeof kPreset / sizeof *kPreset;
+// What a preset sets `key` to; "" when it leaves it at its default.
+inline std::string presetValue(const Preset& p, const char* key) {
+    const std::string k = std::string(key) + "=";
+    for (const char* list : {p.extra, p.base}) {
+        const std::string all = std::string(";") + list;
+        const size_t at = all.find(";" + k);
+        if (at != std::string::npos) return all.substr(at + 1 + k.size(), all.find(';', at + 1) - at - 1 - k.size());
+    }
+    return "";
+}
+inline bool isPresetName(const std::string& name) {
+    for (const Preset& p : kPreset)
+        if (_stricmp(p.name, name.c_str()) == 0) return true;
+    return false;
+}
+// "#2b70c2", "2B70C2", "0x2B70C2" or "27C" as RRGGBB in capitals; "" when it isn't a hex colour code.
+inline std::string hexCode(std::string s) {
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    size_t from = s.find_first_not_of(" \t");
+    s = from == std::string::npos ? "" : s.substr(from);
+    if (s.rfind("#", 0) == 0) s = s.substr(1);
+    else if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) s = s.substr(2);
+    if (s.size() == 3) s = {s[0], s[0], s[1], s[1], s[2], s[2]};
+    if (s.size() != 6 || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return "";
+    for (char& c : s) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    return s;
+}

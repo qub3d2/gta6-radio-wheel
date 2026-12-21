@@ -25,7 +25,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
-- **Saved looks** to switch between, with a GTA V preset.
+- **Presets** to switch between: round or square logos, in color or two-tone, and two after GTA V's wheel. Save your own too.
 - **More than 30 settings**, changed in game through [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), or in a text file. Changes show at once.
 
 ## Screenshots
@@ -157,13 +157,25 @@ It splits each logo into light and dark by itself; the logos that need more have
 
 In game, open Menyoo and go to **Plugins > Native Plugins > Radio Wheel**. Or edit `RadioWheel.ini`: the wheel picks up changes while the game runs. Sizes and opacities are in percent.
 
-To go back to the original settings, choose **Reset to Defaults** at the bottom of the Radio Wheel page in Menyoo. It resets everything, the wheel key included, and can't be undone, so copy `RadioWheel.ini` first if you want to keep your look. Then use Menyoo's Reload Plugins, so its page shows the new values. Without Menyoo, close the game and delete `RadioWheel.ini`: a new one is written the next time you play.
+To go back to the original settings, choose **Reset to Defaults** at the bottom of the Radio Wheel page in Menyoo. It resets everything, the wheel key included, and can't be undone, so copy `RadioWheel.ini` first, or save a preset, if you want to keep your settings. Then use Menyoo's Reload Plugins, so its page shows the new values. Without Menyoo, close the game and delete `RadioWheel.ini`: a new one is written the next time you play.
 
-### Looks
+### Presets
 
-In Menyoo, **Radio Wheel > Looks** saves how the wheel looks now as *My Look 1*, *My Look 2* and so on, and switches between saved looks, the wheel's own *Default* and a *GTA V* preset. The GTA V one is close to GTA V's wheel as far as these settings go: white ring, normal case, artist above the title.
+**Radio Wheel > Presets**, in Kerosene and in Menyoo, switches between whole sets of settings:
 
-Looks are files in `mods\RadioWheel\looks`. Rename them as you like, or edit them: they hold the logo, ring, text, size, position, background and filter settings, but not the keys, slow motion or podcast options. Use Reload Plugins in Menyoo to see new or renamed ones.
+| Preset | What it is |
+|---|---|
+| Default | The wheel as it comes |
+| Round Color Logos, Square Color Logos | The defaults with those logos |
+| Round Two-Tone Logos, Square Two-Tone Logos | The defaults with the black and white logos |
+| GTA V | Close to GTA V's wheel as far as these settings go: round two-tone logos, white ring, artist in capitals above the title, with seek bars |
+| GTA V, No Seek Bars | The same without seek bars |
+
+**Save Current Settings** saves how the wheel looks now as *My Preset 1*, *My Preset 2* and so on. Saved presets are files in `mods\RadioWheel\looks`. Rename them as you like, or edit them: they hold the logo, ring, text, color, size, position, background and filter settings, but not the keys, slow motion or podcast options. In Menyoo, use Reload Plugins to see new or renamed ones. A file there with the name of one of the presets above is not listed (the `GTA V.ini` that earlier versions wrote, for one).
+
+### Custom colors
+
+Ring Color, Text Color and Seek Bar Color each take a color of your own. In Kerosene, type its hex code (six digits, like `FF5FA8`) into the **Custom** row under the color; the list then shows *Custom*, and picking *Custom* later brings that color back. In Menyoo, or by hand, write the code into `RadioWheel.ini`: `RingColor=FF5FA8`.
 
 ### Stations
 
@@ -181,18 +193,18 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 |---|---|---|---|
 | `LogoShape` | `round` | `round`, `square` | Shape of the logos |
 | `LogoColor` | `color` | `color`, `bw` | Logos in color, or in black and white |
-| `UnselectedOpacity` | 80 | 0 to 100 | How solid the other stations' logos are |
+| `UnselectedOpacity` | 35 | 0 to 100 | How solid the other stations' logos are |
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
 | `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
-| `ShowSeekBar` | `yes` | `yes`, `no` | How far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod) |
+| `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
 | `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `RingColor` | `blue` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `logo` | Color of the ring around the selected station. `logo`: the main color of that station's logo |
+| `RingColor` | `logo` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `logo` | Color of the ring around the selected station. `logo`: the main color of that station's logo |
 | `RingThickness` | 100 | 0 to 300 | How thick the ring is. 0: no ring |
 
 With `RingColor=logo`, a station can have a color of its own. Add a `[RingColors]` section to `RadioWheel.ini` with the station's name as the wheel shows it:
@@ -209,19 +221,20 @@ Vice City FM=FF5FA8
 |---|---|---|---|
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
+| `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation` | The controller buttons drawn in the controls. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
 | `StationCase` | `caps` | `caps`, `normal` | `STATION NAME` or `Station Name` |
-| `TitleCase` | `caps` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
+| `TitleCase` | `normal` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
 | `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
-| `ArtistFirst` | `no` | `yes`, `no` | Artist above the title, as in GTA V |
+| `ArtistFirst` | `yes` | `yes`, `no` | Artist above the title, as in GTA V |
 | `TextOutline` | `yes` | `yes`, `no` | The black outline around the text |
-| `TextSize` | 100 | 50 to 200 | Size of the text |
+| `TextSize` | 90 | 50 to 200 | Size of the text |
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
-| `TextOpacity` | 100 | 0 to 100 | How solid the text is |
+| `TextOpacity` | 75 | 0 to 100 | How solid the text is |
 
 #### Fonts
 
@@ -258,13 +271,13 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |
 | `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
 | `ShowControls` | `yes` | `yes`, `no` | The controls listed on screen, with the Custom Radio keys when Custom is picked and the episode keys on the podcast page. `ControlsAlign` under [Text](#text) says where |
-| `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
+| `WheelSize` | 110 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
-| `WheelY` | 46 | 30 to 70 | Where the middle is, from the top of the screen |
-| `BackgroundDim` | 35 | 0 to 90 | How much the game darkens behind the wheel |
+| `WheelY` | 47 | 30 to 70 | Where the middle is, from the top of the screen |
+| `BackgroundDim` | 0 | 0 to 90 | How much the game darkens behind the wheel |
 | `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
 | `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |
-| `FilterStrength` | 100 | 10 to 100 | How strong the screen filter is |
+| `FilterStrength` | 90 | 10 to 100 | How strong the screen filter is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
 Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite`, `PadMove` and `PadPower` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
@@ -314,7 +327,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Look**
 
 - [x] An easier way to get logos, without naming them by hand
-- [x] Saved looks to switch between, including a GTA V preset
+- [x] Presets to switch between, including GTA V's, and your own saved ones
+- [x] Custom colors by hex code, and a color of their own for the seek bars
 - [x] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
 
 **Compatibility and code**
