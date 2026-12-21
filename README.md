@@ -74,12 +74,28 @@ The last five rows apply to the On Demand page. Every key and button here can be
 ## Requirements
 
 - GTA VI, Xbox Series build 1.0.2.1. The plugin compares the game's code with that build before touching it. On another build, switching stations is off.
-- A compatibility layer that ViceHook runs on. Developed and tested on [vodka](https://github.com/skuza-oss/vodka) (v0.7.6 and v0.7.7 plus some extra pull requests). On larp and its other forks, VIctory, darner and the rest, nothing here is tied to vodka any more, but nobody has tried it yet: see [Other layers and Kerosene](#other-layers-and-kerosene).
+- A compatibility layer that ViceHook runs on. Developed on [vodka](https://github.com/skuza-oss/vodka); the other builds it has been tested on are listed under [Compatibility](#compatibility).
 - [ViceHook](https://github.com/0x000NULL/vicehook) 0.10.0 or later. The one that comes with [Kerosene](https://github.com/ACDevkit/Kerosene) (0.13.0 to 0.13.5) works as it is.
 - Optional: [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), for changing settings in game.
 - Optional: ViceHook built with [this patch](patches/vicehook-block-game-pad.patch), for the [controller](#controller).
 
 Use it in story mode only.
+
+## Compatibility
+
+Tested on 2026-12-21 with Radio Wheel 0.11.2 and ViceHook 0.15.0 and 0.16.0, on an RTX 4070. The test starts each build, sits the player in a car, opens the wheel, reads the station name and song, switches station and turns the radio off and on.
+
+| Build | Version tested | Result | Mods folder |
+|---|---|---|---|
+| vodka | 0.8.1 | works | `mods` next to `vodka.exe` |
+| vodka-rdna | 1.4.2 | works | `mods` next to `vodka.exe` |
+| Larp More Better | 0.6.3 | works | `bin\mods` |
+| Larpcity (Community CNF-Larp) | 1.3.1 | works | `mods` |
+| FoxHound | 0.8.3.5 | works | `%LOCALAPPDATA%\victory\mods` |
+| VIctory - SandBar | source 2744906 | works; the mouse may turn the camera while the wheel is open | `%LOCALAPPDATA%\victory\mods` |
+| VIctory - Bogdy | 3.0.0 | the plugin loads with the ViceHook it ships; not tested in game, as that build only runs on AMD cards | `mods` next to `victory-amd.exe` |
+
+Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you run the wheel on one of them, or on a build not named here, please open an issue and say how it went, with `RadioWheel.log`.
 
 ## Install
 
@@ -104,7 +120,7 @@ Use it in story mode only.
 
 Kerosene's own ViceHook has no way to keep controller buttons from the game yet, so the wheel's [controller combo](#controller) is off with it. Keyboard and mouse work.
 
-**Other layers.** The wheel goes in the same `mods` folder as ViceHook, wherever your layer keeps it (Kerosene's [install guide](https://kerosene.gg/docs/) lists the folder for each). `RadioWheel.log` says which program it runs in, and how the mouse is kept from turning the camera: vodka has a window of its own for that, and on other layers the wheel uses the window the game's raw mouse input goes to. If the camera still turns while the wheel is open, or anything else is off, please open an issue with the log.
+**Other layers.** The wheel goes in the same `mods` folder as ViceHook, wherever your layer keeps it ([Compatibility](#compatibility) has the folder for the builds tested, and Kerosene's [install guide](https://kerosene.gg/docs/) lists the folder for each). `RadioWheel.log` says which program it runs in, and how the mouse is kept from turning the camera: vodka has a window of its own for that, and on other layers the wheel uses the window the game's raw mouse input goes to. If the camera still turns while the wheel is open, or anything else is off, please open an issue with the log.
 
 ### Controller
 
