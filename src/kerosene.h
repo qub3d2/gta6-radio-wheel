@@ -170,6 +170,11 @@ void KEROSENE_CALL onMouse(void*, float v) {
     snprintf(b, sizeof b, "%.1f", v);
     set("MouseScale", b);
 }
+void KEROSENE_CALL onInFrame(void*, int32_t on) {
+    const std::string ini = hookIniPath();
+    if (ini.empty() || !hookInFrameSet(ini, on != 0)) return say("ViceHook.ini could not be written");
+    say(on ? "drawn in the game's frame from the next start of the game" : "drawn in a window over the game from the next start of the game");
+}
 void KEROSENE_CALL onPreview(void*, int32_t on) { g_keroPreview = on != 0; }
 void KEROSENE_CALL onResetJob(void*) {
     for (const Switch& w : kSwitch) set(w.key, w.def ? w.on : w.off);
@@ -391,6 +396,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
     alignRow = a->add_list(c, pages[kControls], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
     padStyleRow = a->add_list(c, pages[kControls], "Controller Buttons", "The buttons shown in the controls: Xbox or PlayStation. Auto goes by the controller in use.", kPadStyles, 3, indexOf(kPadStyles, get("PadStyle", "auto"), 0), onPadStyle, nullptr);
+    if (!hookIniPath().empty()) a->add_toggle(c, pages[kWheel], kInFrameLabel, kInFrameAbout, hookInFrame(hookIniPath()) == 1, onInFrame, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
     comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);

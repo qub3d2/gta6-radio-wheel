@@ -256,6 +256,11 @@ void onStationsMissing(uintptr_t) {
     g_api->notify("Radio Wheel", "No stations yet", "Open the wheel once, then use Reload Plugins.");
 }
 
+void onInFrame(bool on, uintptr_t) {
+    const std::string ini = hookIniPath();
+    const bool ok = !ini.empty() && hookInFrameSet(ini, on);
+    g_api->notify("Radio Wheel", ok ? kInFrameLabel : "Not saved", ok ? "Applies the next time the game starts." : "ViceHook.ini could not be written.");
+}
 void onMouse(float v, uintptr_t) {
     char b[16];
     snprintf(b, sizeof b, "%.1f", v);
@@ -335,6 +340,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
                         static_cast<float>(n.max), static_cast<float>(n.step), onNumber, i);
     }
     float scale = static_cast<float>(atof(get("MouseScale", "1.0").c_str()));
+    if (!hookIniPath().empty()) api->add_toggle(pages[kWheel], kInFrameLabel, kInFrameAbout, hookInFrame(hookIniPath()) == 1, onInFrame, 0);
     api->add_slider(pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel",
                     scale > 0 ? scale : 1.0f, 0.2f, 5.0f, 0.1f, onMouse, 0);
     if (uint32_t colors = api->register_child_submenu(pages[kRing], "Ring Color", "The color of the ring")) {

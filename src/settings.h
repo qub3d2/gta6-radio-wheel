@@ -153,3 +153,29 @@ inline std::string hexCode(std::string s) {
     for (char& c : s) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
     return s;
 }
+
+// ViceHook's own setting, [overlay] in_frame in ViceHook.ini beside ViceHook.dll (ViceHook 0.14.0 and later, read when
+// the game starts): 1 draws every mod in the game's own picture instead of in a window over the game. That window is
+// what cost frame rate whenever the wheel was open. "" where this ViceHook has no such setting.
+inline std::string hookIniPath() {
+    HMODULE hook = GetModuleHandleA("ViceHook.dll");
+    if (!hook || !GetProcAddress(hook, "presentSeen")) return "";
+    char path[MAX_PATH];
+    const DWORD n = GetModuleFileNameA(hook, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return "";
+    std::string dir = path;
+    return dir.substr(0, dir.find_last_of("\\/") + 1) + "ViceHook.ini";
+}
+// -1: the file doesn't say. 0 or 1: what it says.
+inline int hookInFrame(const std::string& ini) {
+    char b[16] = "";
+    GetPrivateProfileStringA("overlay", "in_frame", "", b, sizeof b, ini.c_str());
+    return *b ? (atoi(b) ? 1 : 0) : -1;
+}
+inline bool hookInFrameSet(const std::string& ini, bool on) {
+    return WritePrivateProfileStringA("overlay", "in_frame", on ? "1" : "0", ini.c_str()) != 0;
+}
+const char kInFrameLabel[] = "Draw in the Game's Frame";
+const char kInFrameAbout[] = "On: the wheel and every other ViceHook mod are drawn in the game's own picture, which keeps the frame rate up "
+                             "while the wheel is open. Off: in a window over the game. Applies the next time the game starts. "
+                             "Turn it off if mods look too dark with HDR.";

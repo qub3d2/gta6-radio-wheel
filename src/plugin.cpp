@@ -273,6 +273,17 @@ void loadKeys() {
     }
 }
 
+// Once, when the plugin starts: where ViceHook.ini doesn't say how the overlay is drawn, in the game's frame it is.
+// A line that is there, 0 or 1, is the player's (or the Wheel page's) and stays.
+void preferInFrame() {
+    const std::string ini = hookIniPath();
+    if (ini.empty() || hookInFrame(ini) >= 0) return;
+    if (hookInFrameSet(ini, true))
+        logf("ViceHook.ini: [overlay] in_frame=1 set, so mods are drawn in the game's own frame from the next start of the game "
+             "(the window over the game cost frame rate while the wheel was open). in_frame=0 there turns it off");
+    else logf("ViceHook.ini could not be written: mods stay drawn in a window over the game, which costs frame rate while the wheel is open");
+}
+
 void loadSettings() {
     if (GetFileAttributesA(iniPath().c_str()) == INVALID_FILE_ATTRIBUTES) {
         iniSet("RadioWheel", "Key", "Z");
@@ -2299,6 +2310,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         g_dir = path;
         g_dir.resize(g_dir.find_last_of("\\/") + 1);
         loadSettings();
+        preferInFrame();
         g_hookThread = CreateThread(nullptr, 0, hookThread, nullptr, 0, nullptr);
         scriptRegister(module, scriptMain);
         keyboardHandlerRegister(onKey);

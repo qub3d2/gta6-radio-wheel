@@ -293,6 +293,12 @@ Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, c
 
 To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
 
+### Frame rate
+
+ViceHook draws mods in a window of its own over the game by default, which cost a few frames a second whenever the wheel was open. ViceHook 0.14.0 and later can draw in the game's own picture instead, with `in_frame=1` under `[overlay]` in `ViceHook.ini`, beside `ViceHook.dll`. That takes the drop away.
+
+The wheel turns this on by itself: the first time it runs, if `ViceHook.ini` has no `in_frame` line, it writes `in_frame=1`. ViceHook reads the file when the game starts, so it applies from the next start. It goes for every ViceHook mod, Kerosene's menu included. To turn it off, switch off **Wheel > Draw in the Game's Frame** in Kerosene or Menyoo, or write `in_frame=0`; the wheel leaves a line that is there alone. Turn it off if mods look too dark with HDR. Where ViceHook can't draw in the game's frame, it goes back to its window by itself.
+
 ## Troubleshooting
 
 Look in `RadioWheel.log`, next to the plugin, first.
