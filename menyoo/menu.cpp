@@ -312,7 +312,8 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
                                            {"Selection Ring", "The ring around the selected station"},
                                            {"Text", "The station, song and artist in the middle"},
-                                           {"Seek Bar", "The seek bars: on or off, color and size"},
+                                           {"Seek Bar", "The seek bars: on or off, color, size and opacity"},
+                                           {"Controls", "The keys and buttons listed on screen: on or off, where, and which controller's"},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse"}};
     uint32_t pages[kPages];
     for (int p = 0; p < kPages; ++p)
@@ -372,10 +373,10 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(colors, kColors[i], "Use this seek bar color", onSeekColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 2);
     }
-    if (uint32_t aligns = api->register_child_submenu(pages[kText], "Controls Position", "Where the lines of controls go"))
+    if (uint32_t aligns = api->register_child_submenu(pages[kControls], "Controls Position", "Where the lines of controls go"))
         for (uintptr_t i = 0; i < 3; ++i)
             api->add_action(aligns, kAligns[i], i == 1 ? "Centered under the wheel" : "In that bottom corner of the screen", onAlign, i);
-    if (uint32_t styles = api->register_child_submenu(pages[kText], "Controller Buttons", "Xbox or PlayStation buttons in the controls"))
+    if (uint32_t styles = api->register_child_submenu(pages[kControls], "Controller Buttons", "Xbox or PlayStation buttons in the controls"))
         for (uintptr_t i = 0; i < 3; ++i)
             api->add_action(styles, kPadStyles[i], i ? "Always show these buttons" : "Go by the controller that is plugged in", onPadStyle, i);
     if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Combo", "Hold the first button, then press the second"))

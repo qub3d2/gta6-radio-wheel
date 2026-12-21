@@ -2,12 +2,12 @@
 #pragma once
 #include <string>
 
-enum Page { kLogos, kRing, kText, kSeek, kWheel, kPages };
+enum Page { kLogos, kRing, kText, kSeek, kControls, kWheel, kPages };
 
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kNumbers
 };
 struct Number {
     const char* key;
@@ -33,6 +33,7 @@ const Number kNumber[kNumbers] = {
     {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
     {"SkipLength", kWheel, "Podcast Skip", "How far one skip goes back or forward, in seconds", 15, 5, 60, 5},
     {"SeekBarSize", kSeek, "Seek Bar Size", "Size of the seek bars and their times, in percent", 100, 50, 200, 5},
+    {"SeekBarOpacity", kSeek, "Seek Bar Opacity", "How solid the seek bars and their times are, in percent", 75, 0, 100, 5},
 };
 
 // Choices of two words, the first one the default.
@@ -62,7 +63,7 @@ const Switch kSwitch[kSwitches] = {
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
     {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},
-    {"ShowControls", kWheel, "yes", "no", true, "Show Controls", "The buttons listed under the wheel, and on the podcast page"},
+    {"ShowControls", kControls, "yes", "no", true, "Show Controls", "The keys and buttons listed on screen while the wheel is open, and on the podcast page"},
     {"QuickTap", kWheel, "yes", "no", true, "Quick Tap: Last Station", "Tap the wheel key to go back to the station before this one"},
     {"RememberPodcasts", kWheel, "yes", "no", true, "Remember Podcasts", "Keep your place in each episode after the game is closed"},
     {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},
@@ -73,7 +74,7 @@ const Switch kSwitch[kSwitches] = {
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
-inline bool lookSwitch(int i) { return kSwitch[i].page != kWheel || i == kFilter; }
+inline bool lookSwitch(int i) { return (kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter; }
 inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip; }
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.

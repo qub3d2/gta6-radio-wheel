@@ -1413,7 +1413,8 @@ void warmLogos() {
 // One line of text, its capitals centred on (x, y): in the chosen font, in the game's, or in the overlay's
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
 // align: 0 centred on x, -1 from x to the right, 1 up to x.
-void wheelText(const std::string& t, float x, float y, float size, float room, float opacity, int align = 0) {
+// plain: with the plain outline whatever TextEffect says, as the lines of controls are.
+void wheelText(const std::string& t, float x, float y, float size, float room, float opacity, int align = 0, bool plain = false) {
     struct Line {
         TextImage image;
         int tex = -1;
@@ -1427,15 +1428,17 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
     const bool dark = (g_textRgb >> 16 & 255) + (g_textRgb >> 8 & 255) + (g_textRgb & 255) < 200;
     g_fx.rgb = g_fxAuto ? (dark ? 0xFFFFFF : 0) : g_fxRgb;
+    TextFx fx = g_fx;
+    if (plain) fx.bits = kFxOutline, fx.rgb = dark ? 0xFFFFFF : 0;
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
-                            g_fx.tag(g_textRgb) + g_font.tag + "/" + t;
+                            fx.tag(g_textRgb) + g_font.tag + "/" + t;
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         const std::string dir = g_dir + "RadioWheel\\";
         const auto render = t.find('{') == std::string::npos ? renderText : renderHint;  // with icons in it (hints.h)
-        l.image = render(dir, g_font, t, em, most, g_textRgb, g_fx);
+        l.image = render(dir, g_font, t, em, most, g_textRgb, fx);
         if (l.image.path.empty() && !g_font.tag.empty())  // a character the chosen font doesn't have
-            l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, g_fx);
+            l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, fx);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
         l.tried = GetTickCount64();
     }
@@ -1445,15 +1448,15 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
                   l.image.w / W, l.image.h / H, opacity);
         return;
     }
-    const std::string plain = plainHint(t);
-    const float wide = getTextWidth(plain.c_str(), size) * W / H;
+    const std::string words = plainHint(t);
+    const float wide = getTextWidth(words.c_str(), size) * W / H;
     if (wide > room) size *= (std::max)(room / wide, 0.5f);
     y -= size * 0.67f;
     const float o = 0.0013f;
-    for (int k = 0; k < 4 && g_fx.bits; ++k)
-        drawText(plain.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
-                 g_fx.rgb << 8 | static_cast<uint32_t>(0xB0 * opacity), align + 1);
-    drawText(plain.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), align + 1);
+    for (int k = 0; k < 4 && fx.bits; ++k)
+        drawText(words.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
+                 fx.rgb << 8 | static_cast<uint32_t>(0xB0 * opacity), align + 1);
+    drawText(words.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), align + 1);
 }
 
 // After GTA V's wheel: badges straight on the scene, radio off at the bottom, the rest clockwise from there.
@@ -1554,7 +1557,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         y += step;
     }
     if (seek) {
-        seekBar(cx, y + (bar - step * 1.15f) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, opacity);
+        seekBar(cx, y + (bar - step * 1.15f) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, shown * g_num[kSeekOpacity]);
         y += bar;
     }
     y += (hint - step) / 2;
@@ -1684,7 +1687,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         const float x = g_hintAlign < 0 ? edge : g_hintAlign > 0 ? 1 - edge : cx;
         const float y0 = g_hintAlign ? 0.97f - line / 2 - line * n : (std::min)(cy + R + selH / 2 + 0.03f, 0.975f - line * n);
         for (size_t i = 0; i < list.size(); ++i)
-            wheelText(list[i], x, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f, g_hintAlign);
+            wheelText(list[i], x, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f, g_hintAlign, true);
     };
 
     // the picked station's name, song and artist in the middle, one size, shrunk to fit inside the ring
@@ -1735,7 +1738,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         wheelText(t, cx, y, 0.032f * g_num[kTextSize], room, shown * g_num[kTextOpacity]);
         y += step;
     }
-    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kTextOpacity]);
+    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.

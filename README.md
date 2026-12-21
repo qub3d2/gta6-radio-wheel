@@ -229,7 +229,7 @@ Vice City FM=FF5FA8
 | `TitleCase` | `normal` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
 | `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
 | `ArtistFirst` | `yes` | `yes`, `no` | Artist above the title, as in GTA V |
-| `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. Replaces `TextOutline`, which is read once to set this |
+| `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. The controls listed on screen keep the plain outline. Replaces `TextOutline`, which is read once to set this |
 | `TextEffectColor` | `auto` | Same as `RingColor`, without `logo`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text |
 | `TextSize` | 90 | 50 to 200 | Size of the text |
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
@@ -248,6 +248,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
 | `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
 | `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
+| `SeekBarOpacity` | 75 | 0 to 100 | How solid the seek bars and their times are. Text Opacity doesn't count for them |
 | `SeekBarScale` | `yes` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |
 
 ### Wheel and controls

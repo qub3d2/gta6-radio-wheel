@@ -345,7 +345,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos."},
                                            {"Selection Ring", "The ring around the selected station."},
                                            {"Text", "The station, song and artist in the middle."},
-                                           {"Seek Bar", "The seek bars: on or off, color and size."},
+                                           {"Seek Bar", "The seek bars: on or off, color, size and opacity."},
+                                           {"Controls", "The keys and buttons listed on screen: on or off, where, and which controller's."},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse."}};
     KeroMenu pages[kPages];
     for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, titles[p][0]);
@@ -388,8 +389,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     fontNames.clear();
     for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
     fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
-    alignRow = a->add_list(c, pages[kText], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
-    padStyleRow = a->add_list(c, pages[kText], "Controller Buttons", "The buttons shown in the controls: Xbox or PlayStation. Auto goes by the controller in use.", kPadStyles, 3, indexOf(kPadStyles, get("PadStyle", "auto"), 0), onPadStyle, nullptr);
+    alignRow = a->add_list(c, pages[kControls], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
+    padStyleRow = a->add_list(c, pages[kControls], "Controller Buttons", "The buttons shown in the controls: Xbox or PlayStation. Auto goes by the controller in use.", kPadStyles, 3, indexOf(kPadStyles, get("PadStyle", "auto"), 0), onPadStyle, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
     comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
