@@ -213,16 +213,17 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
 | `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
+| `LogoSize` | 100 | 50 to 200 | Size of every logo. The wheel keeps its size, so smaller logos have more room between them |
 | `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `RingColor` | `logo` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `logo` | Color of the ring around the selected station. `logo`: the main color of that station's logo |
+| `RingColor` | `station` | `blue`, `white`, `black`, `red`, `orange`, `yellow`, `green`, `teal`, `purple`, `pink`, a code like `FF5FA8`, or `station` | Color of the ring around the selected station. `station` (*Same as Station* in the menus): that station's own color, the main color of its logo |
 | `RingThickness` | 100 | 0 to 300 | How thick the ring is. 0: no ring |
 
-With `RingColor=logo`, a station can have a color of its own. Add a `[RingColors]` section to `RadioWheel.ini` with the station's name as the wheel shows it:
+A station can have a color of its own, which `station` then means for it everywhere. Add a `[RingColors]` section to `RadioWheel.ini` with the station's name as the wheel shows it:
 
 ```ini
 [RingColors]
@@ -235,7 +236,7 @@ Vice City FM=FF5FA8
 | Setting | Default | Values | What it does |
 |---|---|---|---|
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
-| `TextColor` | `white` | Same as `RingColor`, without `logo`, or `ring` | Color of all the text. `ring`: the color the selected station's ring has |
+| `TextColor` | `white` | Same as `RingColor` | Color of all the text. `station`: the selected station's own color |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
@@ -247,7 +248,7 @@ Vice City FM=FF5FA8
 | `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
 | `ArtistFirst` | `yes` | `yes`, `no` | Artist above the title, as in GTA V |
 | `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. The controls listed on screen keep the plain outline. Replaces `TextOutline`, which is read once to set this |
-| `TextEffectColor` | `auto` | Same as `RingColor`, without `logo`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text |
+| `TextEffectColor` | `auto` | Same as `RingColor`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text. `station`: the selected station's own color |
 | `TextSize` | 90 | 50 to 200 | Size of the text |
 | `StationTextSize` | 100 | 50 to 200 | Size of the station's name, in percent of `TextSize` |
 | `TitleTextSize` | 100 | 50 to 200 | Size of the song's title, in percent of `TextSize` |
@@ -266,7 +267,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | Setting | Default | Values | What it does |
 |---|---|---|---|
 | `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
-| `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
+| `SeekBarColor` | `station` | Same as `RingColor` | Color of the seek bars. `station`: the station's own color |
 | `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
 | `SeekBarLength` | 100 | 50 to 200 | How long the seek bars are. Their height stays as `SeekBarSize` sets it |
 | `SeekBarShape` | `rectangle` | `rectangle`, `rounded`, `round` | The seek bars' ends: square, rounded corners, or fully round |
@@ -309,6 +310,15 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `WheelSize` | 110 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
 | `WheelY` | 47 | 30 to 70 | Where the middle is, from the top of the screen |
+| `WheelShape` | `circle` | `circle`, `rounded`, `square` | The line the stations sit on: a circle, a square with rounded corners, or a square. On the square a station sits in each corner, with straight rows between them. The background takes the same shape |
+| `StationSpacing` | 100 | 50 to 150 | How far the stations are from each other. The logos keep their size, so the wheel grows and shrinks with it; set low, they overlap |
+| `WheelBackground` | `yes` | `yes`, `no` | A see-through shape behind the wheel, so the logos and text read on any scene |
+| `WheelBackgroundColor` | `black` | Same as `RingColor` | Color of the background. `station`: the selected station's own color |
+| `WheelBackgroundOpacity` | 40 | 0 to 100 | How solid the background is |
+| `WheelBackgroundSize` | 100 | 80 to 150 | How far the background reaches past the logos |
+| `WheelBorderColor` | `white` | Same as `RingColor` | Color of the line around the background. `station`: the selected station's own color |
+| `WheelBorderOpacity` | 25 | 0 to 100 | How solid that line is. 0: no border |
+| `WheelBorderWidth` | 100 | 50 to 400 | How thick that line is |
 | `BackgroundDim` | 0 | 0 to 90 | How much the game darkens behind the wheel |
 | `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
 | `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |

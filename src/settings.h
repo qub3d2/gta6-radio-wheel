@@ -2,13 +2,14 @@
 #pragma once
 #include <string>
 
-enum Page { kLogos, kRing, kText, kSeek, kControls, kFxPage, kWheel, kPages };
+enum Page { kLogos, kRing, kText, kSeek, kControls, kFxPage, kWheel, kBackPage, kPages };
 
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
     kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kBlurStrength,
-    kSeekLength, kStationSize, kTitleSize, kArtistSize, kNumbers
+    kSeekLength, kStationSize, kTitleSize, kArtistSize,
+    kBackOpacity, kBackSize, kBorderOpacity, kBorderWidth, kSpacing, kLogoSize, kNumbers
 };
 struct Number {
     const char* key;
@@ -28,7 +29,7 @@ const Number kNumber[kNumbers] = {
     {"WheelSize", kWheel, "Wheel Size", "Size of the whole wheel without its text, in percent", 110, 60, 115, 5},
     {"WheelX", kWheel, "Left / Right", "Where the middle is, in percent of the screen. 50: centered", 50, 25, 75, 1},
     {"WheelY", kWheel, "Up / Down", "Where the middle is, in percent of the screen. Higher is lower down", 47, 30, 70, 1},
-    {"BackgroundDim", kWheel, "Background Darkness", "How much the game darkens behind the wheel, in percent", 0, 0, 90, 5},
+    {"BackgroundDim", kFxPage, "Screen Darkness", "How much the game darkens behind the wheel, in percent", 0, 0, 90, 5},
     {"FadeTime", kWheel, "Fade In Time", "In milliseconds. 0: the wheel appears at once", 0, 0, 500, 50},
     {"GameSpeed", kFxPage, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
     {"FilterStrength", kFxPage, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
@@ -42,13 +43,19 @@ const Number kNumber[kNumbers] = {
     {"StationTextSize", kText, "Station Name Size", "Size of the station's name, in percent of Text Size", 100, 50, 200, 5},
     {"TitleTextSize", kText, "Song Title Size", "Size of the song's title, in percent of Text Size", 100, 50, 200, 5},
     {"ArtistTextSize", kText, "Artist Size", "Size of the artist, in percent of Text Size", 100, 50, 200, 5},
+    {"WheelBackgroundOpacity", kBackPage, "Background Opacity", "How solid the background is, in percent", 40, 0, 100, 5},
+    {"WheelBackgroundSize", kBackPage, "Background Size", "How far the background reaches past the logos, in percent", 100, 80, 150, 5},
+    {"WheelBorderOpacity", kBackPage, "Border Opacity", "How solid the line around the background is, in percent. 0: no border", 25, 0, 100, 5},
+    {"WheelBorderWidth", kBackPage, "Border Width", "How thick the line around the background is, in percent", 100, 50, 400, 25},
+    {"StationSpacing", kWheel, "Station Spacing", "How far the stations are from each other, in percent. The logos keep their size, so the wheel grows and shrinks with it; set low, they overlap", 100, 50, 150, 5},
+    {"LogoSize", kLogos, "Logo Size", "Size of every logo, in percent. The wheel keeps its size, so smaller logos have more room between them", 100, 50, 200, 5},
 };
 
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kBlur, kSounds, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kSwitches
 };
 struct Switch {
     const char* key;
@@ -81,6 +88,7 @@ const Switch kSwitch[kSwitches] = {
     {"SeekBarScale", kSeek, "yes", "no", true, "Scale with Text Size", "On: the seek bars grow and shrink with Text Size too. Off: only Seek Bar Size counts."},
     {"Blur", kFxPage, "yes", "no", false, "Blur the Game", "Blurs the game behind the wheel, as the game's own radio menu does"},
     {"MenuSounds", kFxPage, "yes", "no", true, "Menu Sounds", "The sounds of the game's own radio menu while the wheel is open"},
+    {"WheelBackground", kBackPage, "yes", "no", true, "Show Background", "A see-through shape behind the wheel, so the logos and text read on any scene"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
@@ -98,13 +106,28 @@ inline int padStyleIndex(const std::string& v) {
         if (_stricmp(kPadStyleIni[i], v.c_str()) == 0) return i;
     return _stricmp(v.c_str(), "ps") == 0 ? 2 : 0;
 }
-// The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
-// TextColor and SeekBarColor: ring (the selected station's ring colour), a name or RRGGBB.
-// TextEffect: one of kEffects. TextEffectColor: auto (black, or white around dark text), a name or RRGGBB.
+// The other look settings, with their defaults. Every colour: station (the selected station's own colour: the main
+// colour of its logo, or the one [RingColors] gives it), a name or RRGGBB.
+// TextEffect: one of kEffects. TextEffectColor also: auto (black, or white around dark text).
 // SeekBarEffect: one of kEffects, around the seek bars. SeekBarShape: one of kShapes.
-const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font", "TextEffect", "TextEffectColor", "SeekBarEffect", "SeekBarShape"};
-const char* const kLookTextDef[] = {"logo", "white", "ring", "game", "outline", "auto", "outline", "rectangle"};
-const int kLookTexts = 8;
+// WheelShape: one of kWheelShapes, the line the stations sit on.
+const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font", "TextEffect", "TextEffectColor", "SeekBarEffect", "SeekBarShape",
+                                 "WheelShape", "WheelBackgroundColor", "WheelBorderColor"};
+const char* const kLookTextDef[] = {"station", "white", "station", "game", "outline", "auto", "outline", "rectangle", "circle", "black", "white"};
+const int kLookTexts = 11;
+// The line the stations sit on.
+const char* const kWheelShapes[] = {"circle", "rounded", "square"};
+const char* const kWheelShapeNames[] = {"Circle", "Rounded Square", "Square"};
+const char* const kWheelShapeAbout[] = {"A circle", "A square with rounded corners", "A square with sharp corners"};
+const int kWheelShapeCount = 3;
+inline int wheelShapeIndex(const std::string& v) {
+    for (int i = 0; i < kWheelShapeCount; ++i)
+        if (_stricmp(kWheelShapes[i], v.c_str()) == 0) return i;
+    return 0;
+}
+// A colour setting's word for the station's own colour. logo: RingColor's word for it up to 0.11.2.
+const char kStationLabel[] = "Same as Station";
+inline bool stationWord(const std::string& v) { return _stricmp(v.c_str(), "station") == 0 || _stricmp(v.c_str(), "logo") == 0; }
 // The seek bars' ends: square, slightly rounded corners, or fully round.
 const char* const kShapes[] = {"rectangle", "rounded", "round"};
 const char* const kShapeNames[] = {"Rectangle", "Rounded Corners", "Round"};
@@ -140,10 +163,10 @@ struct Preset {
 // After GTA V's radio wheel, as near as these settings get.
 const char kGtaVPreset[] =
     "LogoShape=round;LogoColor=bw;UnselectedOpacity=35;SelectedOpacity=100;UnselectedSize=100;SelectedSize=110;"
-    "RingThickness=75;RingColor=white;TextColor=white;SeekBarColor=ring;Font=game;ShowStation=yes;ShowTitle=yes;"
+    "RingThickness=75;RingColor=white;TextColor=white;SeekBarColor=white;Font=game;ShowStation=yes;ShowTitle=yes;"
     "ShowArtist=yes;StationCase=normal;TitleCase=normal;ArtistCase=caps;ArtistFirst=yes;TextEffect=outline;TextEffectColor=auto;TextSize=100;"
     "TextSpacing=100;TextOpacity=100;WheelSize=100;WheelX=50;WheelY=47;BackgroundDim=40;FadeTime=100;Filter=yes;"
-    "FilterStrength=100;";
+    "FilterStrength=100;WheelBackground=no;WheelShape=circle;";
 const Preset kPreset[] = {
     {"Default", "The wheel as it comes.", "", ""},
     {"Round Color Logos", "Round logos in color.", "", "LogoShape=round;LogoColor=color;UnselectedOpacity=35;"},

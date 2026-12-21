@@ -14,13 +14,13 @@ const char kVersion[] = "0.11.2";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, seekEffectRow, seekShapeRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, seekEffectRow, seekShapeRow, wheelShapeRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and presets pages are to be listed again
 
 const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
-// The colour settings: a list of the named colours, with the setting's own word first (the ring: its logo's colour;
-// the seek bars: the ring's) and Custom last, and under it a row to type Custom's hex code into. The code typed last is
+// The colour settings: a list of the setting's own word if it has one (the effect: Automatic), Same as Station (the
+// selected station's own colour), the named colours and Custom last, and under it a row to type Custom's hex code into. The code typed last is
 // kept in the ini as <key>Custom, so picking Custom brings it back.
 struct ColorRow {
     const char *key, *label, *about, *own, *ownLabel;  // own: that word in the ini, or null
@@ -29,10 +29,12 @@ struct ColorRow {
     std::vector<const char*> names;
 };
 ColorRow colorRow[] = {
-    {"RingColor", "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", "logo", "Match the Logo", kRing},
-    {"TextColor", "Text Color", "The color of all the text. Match the Ring: the color the selected station's ring has.", "ring", "Match the Ring", kText},
-    {"TextEffectColor", "Effect Color", "The color of the outline, shadow or glow. Automatic: black, or white around dark text.", "auto", "Automatic", kText},
-    {"SeekBarColor", "Seek Bar Color", "The color of the seek bars. Match the Ring: the color the station's ring has.", "ring", "Match the Ring", kSeek},
+    {"RingColor", "Ring Color", "The color of the ring. Same as Station: the selected station's own color, the main color of its logo.", nullptr, nullptr, kRing},
+    {"TextColor", "Text Color", "The color of all the text. Same as Station: the selected station's own color.", nullptr, nullptr, kText},
+    {"TextEffectColor", "Effect Color", "The color of the outline, shadow or glow. Automatic: black, or white around dark text. Same as Station: the selected station's own color.", "auto", "Automatic", kText},
+    {"SeekBarColor", "Seek Bar Color", "The color of the seek bars. Same as Station: the station's own color.", nullptr, nullptr, kSeek},
+    {"WheelBackgroundColor", "Background Color", "The color of the background behind the wheel. Same as Station: the selected station's own color.", nullptr, nullptr, kBackPage},
+    {"WheelBorderColor", "Border Color", "The color of the line around the background. Same as Station: the selected station's own color.", nullptr, nullptr, kBackPage},
 };
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
 const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
@@ -85,8 +87,10 @@ std::string colorCustom(const ColorRow& r) {
 int colorNow(const ColorRow& r) {
     const std::string v = get(r.key, lookTextDef(r.key));
     if (r.own && _stricmp(v.c_str(), r.own) == 0) return 0;
+    const int first = r.own ? 1 : 0;  // where Same as Station is; ring: its word in TextColor and SeekBarColor up to 0.11.2
+    if (stationWord(v) || _stricmp(v.c_str(), "ring") == 0) return first;
     const int i = indexOf(kColors, v, -1);
-    return i < 0 ? static_cast<int>(r.names.size()) - 1 : i + (r.own ? 1 : 0);
+    return i < 0 ? static_cast<int>(r.names.size()) - 1 : i + first + 1;
 }
 void colorShow(ColorRow& r) {
     api->item_set_list(ctx, r.list, colorNow(r));
@@ -123,6 +127,7 @@ void refresh() {
     api->item_set_list(ctx, effectRow, effectIndex(get("TextEffect", "outline")));
     api->item_set_list(ctx, seekEffectRow, effectIndex(get("SeekBarEffect", "outline")));
     api->item_set_list(ctx, seekShapeRow, shapeIndex(get("SeekBarShape", "rectangle")));
+    api->item_set_list(ctx, wheelShapeRow, wheelShapeIndex(get("WheelShape", "circle")));
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
     api->item_set_float(ctx, mouseRow, mouseNow());
@@ -137,10 +142,11 @@ void KEROSENE_CALL onSwitch(void* user, int32_t on) {
 void KEROSENE_CALL onNumber(void* user, int32_t v) { set(kNumber[reinterpret_cast<uintptr_t>(user)].key, std::to_string(v)); }
 void KEROSENE_CALL onColor(void* user, int32_t i) {
     ColorRow& r = colorRow[reinterpret_cast<uintptr_t>(user)];
-    const int named = i - (r.own ? 1 : 0);
+    const int named = i - (r.own ? 1 : 0) - 1;  // -1: Same as Station
     const std::string was = hexCode(get(r.key, ""));  // a code written into the ini by hand is kept for Custom too
     if (!was.empty()) set((std::string(r.key) + "Custom").c_str(), was);
     if (r.own && i <= 0) set(r.key, r.own);
+    else if (named < 0) set(r.key, "station");
     else if (named >= 0 && named < 10) set(r.key, lower(kColors[named]));
     else set(r.key, colorCustom(r));
     colorShow(r);
@@ -159,6 +165,7 @@ void KEROSENE_CALL onHex(void* user, const char* text) {
 void KEROSENE_CALL onEffect(void*, int32_t i) { set("TextEffect", kEffects[i >= 0 && i < kEffectCount ? i : 1]); }
 void KEROSENE_CALL onSeekEffect(void*, int32_t i) { set("SeekBarEffect", kEffects[i >= 0 && i < kEffectCount ? i : 1]); }
 void KEROSENE_CALL onSeekShape(void*, int32_t i) { set("SeekBarShape", kShapes[i >= 0 && i < kShapeCount ? i : 0]); }
+void KEROSENE_CALL onWheelShape(void*, int32_t i) { set("WheelShape", kWheelShapes[i >= 0 && i < kWheelShapeCount ? i : 0]); }
 void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
@@ -356,8 +363,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
                                            {"Text", "The station, song and artist in the middle."},
                                            {"Seek Bar", "The seek bars: on or off, color, size and opacity."},
                                            {"Controls", "The keys and buttons listed on screen: on or off, where, how large, and which controller's."},
-                                           {"Effects", "The screen filter, blur and slow motion while the wheel is open."},
-                                           {"Wheel", "Size, position, background, slow motion, key and mouse."}};
+                                           {"Effects", "The screen filter, blur, darkness and slow motion while the wheel is open."},
+                                           {"Wheel", "Shape, size, position, key and mouse."},
+                                           {"Wheel Background", "The see-through shape behind the wheel: on or off, color, opacity, size and border."}};
     KeroMenu pages[kPages];
     for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, titles[p][0]);
     looksPage = a->menu_create(c, "Presets");
@@ -381,6 +389,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         ColorRow& r = colorRow[i];
         r.names.clear();
         if (r.own) r.names.push_back(r.ownLabel);
+        r.names.push_back(kStationLabel);
         r.names.insert(r.names.end(), std::begin(kColors), std::end(kColors));
         r.names.push_back("Custom");
         r.list = a->add_list(c, pages[r.page], r.label, r.about, r.names.data(), static_cast<uint32_t>(r.names.size()), colorNow(r), onColor, reinterpret_cast<void*>(i));
@@ -395,6 +404,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
                                kShapeNames, kShapeCount, shapeIndex(get("SeekBarShape", "rectangle")), onSeekShape, nullptr);
     seekEffectRow = a->add_list(c, pages[kSeek], "Seek Bar Effect", "What goes around the seek bars, so they read on any background: an outline, a drop shadow, a glow.",
                                 kEffectNames, kEffectCount, effectIndex(get("SeekBarEffect", "outline")), onSeekEffect, nullptr);
+    wheelShapeRow = a->add_list(c, pages[kWheel], "Wheel Shape", "The line the stations sit on: a circle, a square with rounded corners, or a square. The background takes the same shape.",
+                                kWheelShapeNames, kWheelShapeCount, wheelShapeIndex(get("WheelShape", "circle")), onWheelShape, nullptr);
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);

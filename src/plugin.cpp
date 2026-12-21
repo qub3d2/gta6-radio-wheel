@@ -29,6 +29,7 @@
 #include "ondemand.h"
 #include "ring.h"
 #include "seekbar.h"
+#include "wheelshape.h"
 #include "settings.h"
 #include "stations.h"
 #include "radiolink.h"
@@ -791,20 +792,25 @@ struct Slot {
     std::string label;
     int logo = -1;  // texture, or -1: none, its number is shown
     int show = -1;  // On Demand: index into kShowNumber
-    std::string file{};  // the logo's name, for RingColor=logo
+    std::string file{};  // the logo's name, for the station's own colour
     uint32_t id = 0;     // a station's name hash
     bool favorite = false;
 };
 
 float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLength in seconds
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF, g_seekRgb = 0xFFFFFF;  // RingColor, TextColor, SeekBarColor
-bool g_ringLogo = false;  // RingColor=logo
-bool g_seekRing = true;   // SeekBarColor=ring
+bool g_ringLogo = false;  // RingColor=station: each station's own colour
+bool g_seekRing = true;   // SeekBarColor=station
+int g_shape = 0;          // WheelShape: 0 circle, 1 rounded square, 2 square
+// TextEffectColor, WheelBackgroundColor, WheelBorderColor=station; and the selected station's colour, set as the wheel is drawn
+bool g_fxStation = false, g_backStation = false, g_borderStation = false;
+uint32_t g_stationNow = 0x2B70C2;
+uint32_t g_backRgb = 0x000000, g_borderRgb = 0xFFFFFF;  // WheelBackgroundColor, WheelBorderColor
 int g_barShape = 0, g_barFx = 1;  // SeekBarShape (0 rectangle, 1 rounded, 2 round) and SeekBarEffect's bits
 TextFx g_fx;               // TextEffect and TextEffectColor, as the wheel is drawn
 bool g_fxAuto = true;      // TextEffectColor=auto: black, or white around dark text
 uint32_t g_fxRgb = 0;      // TextEffectColor otherwise
-bool g_textRing = false;  // TextColor=ring: g_textRgb is the selected station's ring colour, set as the wheel is drawn
+bool g_textRing = false;  // TextColor=station: g_textRgb is the selected station's colour, set as the wheel is drawn
 WheelFont g_font;  // Font
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
 int g_texBadge = -1, g_texOff = -1, g_texStar = -1;
@@ -1345,16 +1351,28 @@ void loadLook() {
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
-    g_ringLogo = _stricmp(iniGet("RadioWheel", "RingColor", "logo").c_str(), "logo") == 0;
+    // Up to 0.11.2 the station's colour was RingColor=logo, and text and seek bars could follow the ring with "ring":
+    // written as what they come to now, so they look as they did.
+    const std::string ringWas = iniGet("RadioWheel", "RingColor", "station");
+    if (_stricmp(ringWas.c_str(), "logo") == 0) iniSet("RadioWheel", "RingColor", "station");
+    for (const char* key : {"TextColor", "SeekBarColor"})
+        if (_stricmp(iniGet("RadioWheel", key, "").c_str(), "ring") == 0) iniSet("RadioWheel", key, stationWord(ringWas) ? "station" : ringWas.c_str());
+    g_ringLogo = stationWord(iniGet("RadioWheel", "RingColor", "station"));
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
-    g_textRing = _stricmp(iniGet("RadioWheel", "TextColor", "white").c_str(), "ring") == 0;
+    g_textRing = stationWord(iniGet("RadioWheel", "TextColor", "white"));
     g_textRgb = g_textRing ? 0xFFFFFF : iniColor("TextColor", "white", 0xFFFFFF);
     g_fx.bits = kEffectBits[effectIndex(iniGet("RadioWheel", "TextEffect", "outline"))];
     g_fxAuto = _stricmp(iniGet("RadioWheel", "TextEffectColor", "auto").c_str(), "auto") == 0;
     g_barFx = kEffectBits[effectIndex(iniGet("RadioWheel", "SeekBarEffect", "outline"))];
     g_barShape = shapeIndex(iniGet("RadioWheel", "SeekBarShape", "rectangle"));
-    g_fxRgb = g_fxAuto ? 0 : iniColor("TextEffectColor", "black", 0);
-    g_seekRing = _stricmp(iniGet("RadioWheel", "SeekBarColor", "ring").c_str(), "ring") == 0;
+    g_shape = wheelShapeIndex(iniGet("RadioWheel", "WheelShape", "circle"));
+    g_backStation = stationWord(iniGet("RadioWheel", "WheelBackgroundColor", "black"));
+    g_backRgb = g_backStation ? 0 : iniColor("WheelBackgroundColor", "black", 0x000000);
+    g_borderStation = stationWord(iniGet("RadioWheel", "WheelBorderColor", "white"));
+    g_borderRgb = g_borderStation ? 0xFFFFFF : iniColor("WheelBorderColor", "white", 0xFFFFFF);
+    g_fxStation = stationWord(iniGet("RadioWheel", "TextEffectColor", "auto"));
+    g_fxRgb = g_fxAuto || g_fxStation ? 0 : iniColor("TextEffectColor", "black", 0);
+    g_seekRing = stationWord(iniGet("RadioWheel", "SeekBarColor", "station"));
     g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
     {
         const std::string style = iniGet("RadioWheel", "PadStyle", "auto");
@@ -1393,15 +1411,18 @@ std::string stationFile(int i) {
 // tools/cut_podcasts.py
 std::string showFile(int show) { return "pod_" + std::to_string(kShowNumber[show]) + ".png"; }
 
-// The ring's colour on this slot. With RingColor=logo that of its logo, in black and white looks too; RingColor's
+// The ring's colour on this slot. With RingColor=station that of its logo, in black and white looks too; RingColor's
 // default where there is no logo.
 // A station can have its own under [RingColors] in the ini, by the name the wheel shows: Afro Bank FM=green.
-uint32_t ringRgb(const Slot& s) {
-    if (!g_ringLogo) return g_ringRgb;
+uint32_t stationRgb(const Slot& s);
+// The colour of a station's ring.
+uint32_t ringRgb(const Slot& s) { return g_ringLogo ? stationRgb(s) : g_ringRgb; }
+// A station's own colour: the one [RingColors] gives it, or the main colour of its logo.
+uint32_t stationRgb(const Slot& s) {
     if (s.station == kOff) return 0xFFFFFF;
     const auto k = g_ringKnown.find(s.file);
     if (k != g_ringKnown.end()) return k->second;
-    uint32_t rgb = g_ringRgb;
+    uint32_t rgb = 0x2B70C2;
     const std::string own = iniGet("RingColors", s.label.c_str(), "");
     if (!own.empty() && ringColor(own, &rgb)) return g_ringKnown[s.file] = rgb;
     if (!own.empty()) logf("[RingColors] %s=%s is neither a colour name nor RRGGBB", s.label.c_str(), own.c_str());
@@ -1450,7 +1471,7 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
     const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
     const bool dark = (g_textRgb >> 16 & 255) + (g_textRgb >> 8 & 255) + (g_textRgb & 255) < 200;
-    g_fx.rgb = g_fxAuto ? (dark ? 0xFFFFFF : 0) : g_fxRgb;
+    g_fx.rgb = g_fxAuto ? (dark ? 0xFFFFFF : 0) : g_fxStation ? g_stationNow : g_fxRgb;
     TextFx fx = g_fx;
     if (plain) fx.bits = kFxOutline, fx.rgb = dark ? 0xFFFFFF : 0;
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
@@ -1638,7 +1659,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         y += step * l.size;
     }
     if (seek) {
-        seekBar(cx, y + bar / 2 - step * 0.075f, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, shown * g_num[kSeekOpacity]);
+        seekBar(cx, y + bar / 2 - step * 0.075f, room, at, len, g_seekRing ? stationRgb(s) : g_seekRgb, playing, shown * g_num[kSeekOpacity]);
         y += bar;
     }
     y += hint / 2;
@@ -1703,25 +1724,67 @@ std::vector<std::string> customKeysNow(bool pad) {
 }
 
 void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large, bool pad, const std::vector<std::string>& hints) {
-    if (g_textRing && sel >= 0 && sel < static_cast<int>(slots.size())) g_textRgb = ringRgb(slots[sel]);
+    if (sel >= 0 && sel < static_cast<int>(slots.size())) g_stationNow = stationRgb(slots[sel]);
+    if (g_textRing) g_textRgb = g_stationNow;
     const float aspect = windowAspect();
     const float cx = g_num[kWheelX], cy = g_num[kWheelY], scale = g_num[kWheelSize];
     const bool round = g_on[kRound];
     // ring radius and badge sizes, as fractions of window height
-    const float R = scale * (round ? 0.32f : 0.345f);
+    // Station Spacing: how far the stations are from each other. Their line grows and shrinks; the logos keep their
+    // size, and overlap when it is set low.
+    const float R = scale * (round ? 0.32f : 0.345f) * g_num[kSpacing];
+    // the square is as long round as the circle, so the stations are as far apart on both
+    const int square = g_shape;
+    const float reach = R * squareHalf(square);  // from the middle to the line of stations, straight up or sideways
     // more stations can be picked up in the game: past 24 the badges shrink to stay clear of each other
     const int n = static_cast<int>(slots.size());
-    const float gap = 2 * R / scale * std::sin(kPi / n);
-    const float fit = scale * (std::min)(large ? 1.6f : 1.0f, round ? gap / 0.080f : gap * 0.7071f / 0.0635f);
+    // between two neighbours at 100 % spacing; on the square some sides hold a station more than others, and the closest count
+    const float gap = (square == 2 ? wheelGap(2, n) * reach / scale : 2 * R / scale * std::sin(kPi / n)) / (std::max)(g_num[kSpacing], 0.1f);
+    // Logo Size: every logo larger or smaller, on a wheel that keeps its size
+    const float fit = scale * (std::min)(large ? 1.6f : 1.0f, round ? gap / 0.080f : gap * 0.7071f / 0.0635f) * g_num[kLogoSize];
     const float badgeH = fit * g_num[kUnselectedSize] * (round ? 0.078f : 0.064f);
     const float selH = fit * g_num[kSelectedSize] * (round ? 0.090f : 0.080f);
     auto toX = [&](float hfrac) { return hfrac / aspect; };  // height units -> width units
 
     drawRect(0, 0, 1, 1, static_cast<uint32_t>(255 * g_num[kDim] * shown));  // the scene a little darker, so the text reads in daylight
 
+    if (g_on[kBack]) {  // the background: the wheel's shape, a little past the logos, and a line around it
+        const float half = (reach + selH / 2 + 0.025f * scale) * g_num[kBackSize], past = half - reach;
+        // its corners run alongside the stations' line; in hundredths, so a slider doesn't make a picture per step
+        const int corner = square == 1 ? static_cast<int>((squareCorner(1) * reach + (std::max)(past, 0.0f)) / half * 50 + 0.5f) * 2 : square ? 0 : 100;
+        auto layer = [&](uint32_t rgb, int line, int res, float opacity) {
+            if (opacity <= 0) return;
+            char name[64];
+            snprintf(name, sizeof name, "back2_%d_%d_%06X.png", corner, line, rgb);
+            const int tex = barTexture(name, [=](const std::string& p) { return writeWheelBack(p, res, corner / 100.0f, rgb, line / 4.0f * res / 1024); });
+            // the picture keeps a pixel clear of its edge on every side
+            const float size = 2 * half * res / (res - 2.0f);
+            if (tex >= 0) drawImage(tex, cx - toX(size / 2), cy - size / 2, toX(size), size, opacity);
+        };
+        const uint32_t backRgb = g_backStation ? g_stationNow : g_backRgb, borderRgb = g_borderStation ? g_stationNow : g_borderRgb;
+        if (square == 2) {  // sharp corners: plain rectangles, the line inside the edge
+            const float line = (std::max)(0.005f * half * g_num[kBorderWidth], 0.001f);
+            auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * (std::min)(a, 1.0f) * shown); };
+            drawRect(cx - toX(half), cy - half, toX(2 * half), 2 * half, tone(backRgb, g_num[kBackOpacity]));
+            if (g_num[kBorderOpacity] > 0) {
+                const uint32_t c = tone(borderRgb, g_num[kBorderOpacity]);
+                drawRect(cx - toX(half), cy - half, toX(2 * half), line, c);
+                drawRect(cx - toX(half), cy + half - line, toX(2 * half), line, c);
+                drawRect(cx - toX(half), cy - half + line, toX(line), 2 * (half - line), c);
+                drawRect(cx + toX(half - line), cy - half + line, toX(line), 2 * (half - line), c);
+            }
+        } else {
+            // small pictures: with Same as Station there is one for each station's colour
+            layer(backRgb, 0, 256, shown * g_num[kBackOpacity]);
+            // the line is as wide beside the background at any size: 2.5 thousandths of it at 100 %; `line` in quarters of that
+            layer(borderRgb, (std::max)(static_cast<int>(10 * g_num[kBorderWidth] + 0.5f), 1), 512, shown * g_num[kBorderOpacity]);
+        }
+    }
+
     auto badge = [&](int i) {
-        float a = kPi / 2 + 2 * kPi * i / n;
-        float x = cx + toX(R * std::cos(a)), y = cy + R * std::sin(a);
+        float ux, uy;
+        wheelSpot(square, i, n, ux, uy);
+        float x = cx + toX(reach * ux), y = cy + reach * uy;
         bool isSel = i == sel;
         float h = isSel ? selH : badgeH;
         const float opacity = shown * g_num[isSel ? kSelectedOpacity : kUnselectedOpacity];
@@ -1761,7 +1824,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         if (!w || !GetClientRect(w, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
         const float edge = 0.03f * c.bottom / c.right;  // as far from the side as from the bottom
         const float x = g_hintAlign < 0 ? edge : g_hintAlign > 0 ? 1 - edge : cx;
-        const float y0 = g_hintAlign ? 0.97f - line / 2 - line * n : (std::min)(cy + R + selH / 2 + 0.03f, 0.975f - line * n);
+        const float y0 = g_hintAlign ? 0.97f - line / 2 - line * n : (std::min)(cy + reach + selH / 2 + 0.03f, 0.975f - line * n);
         for (size_t i = 0; i < list.size(); ++i)
             wheelText(list[i], x, y0 + line * static_cast<float>(i), fine, 1.5f, shown * g_num[kTextOpacity] * 0.85f, g_hintAlign, true);
     };
@@ -1770,7 +1833,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     const Slot& s = slots[sel];
     if (s.show >= 0) {
         std::vector<std::string> all = hints;
-        podText(s, cx, cy, 2 * (R - selH / 2) - 0.03f, shown, pad, &all);
+        podText(s, cx, cy, 2 * (reach - selH / 2) - 0.03f, shown, pad, &all);
         return controls(all);
     }
     controls(hints);
@@ -1785,7 +1848,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         if (artist && g_on[kShowArtist]) add(song.artist, g_on[kArtistCaps], g_num[kArtistSize]);
         if (!artist && g_on[kShowTitle]) add(song.title, g_on[kTitleCaps], g_num[kTitleSize]);
     }
-    const float step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing], room = 2 * (R - selH / 2) - 0.03f;
+    const float step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing], room = 2 * (reach - selH / 2) - 0.03f;
     // How far into its song the station is: the game keeps each station going, played or not. Custom's comes
     // from the Custom Radio mod, while it plays (the game's is the hidden song Custom's sound replaces).
     float at = 0, len = 0;
@@ -1814,7 +1877,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         wheelText(l.text, cx, y + step * l.size / 2, 0.032f * g_num[kTextSize] * l.size, room, shown * g_num[kTextOpacity]);
         y += step * l.size;
     }
-    if (len > 0) seekBar(cx, y + bar / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
+    if (len > 0) seekBar(cx, y + bar / 2, room, at, len, g_seekRing ? stationRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.
@@ -2299,10 +2362,7 @@ void scriptMain() {
             }
             if (len > 35) {
                 aimed = true;
-                float a = std::atan2(py, px) - kPi / 2;  // 0 at the bottom, clockwise
-                if (a < 0) a += 2 * kPi;
-                int n = static_cast<int>(slots.size());
-                sel = static_cast<int>(std::floor(a / (2 * kPi) * n + 0.5f)) % n;
+                sel = wheelPick(g_shape, static_cast<int>(slots.size()), px, py);  // 0 at the bottom, clockwise
             }
             if (!pods) {
                 const bool star = g_clicks[0].exchange(0) > 0 || (combo.pressed & g_pad.star);

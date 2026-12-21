@@ -68,9 +68,12 @@ void setColor(const char* key, const char* title, uintptr_t i) {
     set(key, c);
     g_api->notify("Radio Wheel", title, kColors[i]);
 }
-void onRingLogo(uintptr_t) {
-    set("RingColor", "logo");
-    g_api->notify("Radio Wheel", "Ring Color", "Match the Logo");
+// Same as Station, for the colour setting kStationKey[i].
+const char* const kStationKey[][2] = {{"RingColor", "Ring Color"}, {"TextColor", "Text Color"}, {"SeekBarColor", "Seek Bar Color"}, {"TextEffectColor", "Effect Color"},
+                                      {"WheelBackgroundColor", "Background Color"}, {"WheelBorderColor", "Border Color"}};
+void onStationColor(uintptr_t i) {
+    set(kStationKey[i][0], "station");
+    g_api->notify("Radio Wheel", kStationKey[i][1], kStationLabel);
 }
 void onEffect(uintptr_t i) {
     set("TextEffect", kEffects[i]);
@@ -89,17 +92,15 @@ void onEffectAuto(uintptr_t) {
     g_api->notify("Radio Wheel", "Effect Color", "Automatic");
 }
 void onEffectColor(uintptr_t i) { setColor("TextEffectColor", "Effect Color", i); }
-void onTextRing(uintptr_t) {
-    set("TextColor", "ring");
-    g_api->notify("Radio Wheel", "Text Color", "Match the Ring");
-}
-void onSeekRing(uintptr_t) {
-    set("SeekBarColor", "ring");
-    g_api->notify("Radio Wheel", "Seek Bar Color", "Match the Ring");
-}
 void onRingColor(uintptr_t i) { setColor("RingColor", "Ring Color", i); }
 void onTextColor(uintptr_t i) { setColor("TextColor", "Text Color", i); }
 void onSeekColor(uintptr_t i) { setColor("SeekBarColor", "Seek Bar Color", i); }
+void onBackColor(uintptr_t i) { setColor("WheelBackgroundColor", "Background Color", i); }
+void onBorderColor(uintptr_t i) { setColor("WheelBorderColor", "Border Color", i); }
+void onWheelShape(uintptr_t i) {
+    set("WheelShape", kWheelShapes[i]);
+    g_api->notify("Radio Wheel", "Wheel Shape", kWheelShapeNames[i]);
+}
 // Menyoo's pages have no row to type into: a colour of one's own is written into the file.
 void onCustomColor(uintptr_t i) {
     g_api->notify("Radio Wheel", "Custom color",
@@ -325,8 +326,9 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
                                            {"Text", "The station, song and artist in the middle"},
                                            {"Seek Bar", "The seek bars: on or off, color, size and opacity"},
                                            {"Controls", "The keys and buttons listed on screen: on or off, where, how large, and which controller's"},
-                                           {"Effects", "The screen filter, blur and slow motion while the wheel is open"},
-                                           {"Wheel", "Size, position, background, slow motion, key and mouse"}};
+                                           {"Effects", "The screen filter, blur, darkness and slow motion while the wheel is open"},
+                                           {"Wheel", "Shape, size, position, key and mouse"},
+                                           {"Wheel Background", "The see-through shape behind the wheel: on or off, color, opacity, size and border"}};
     uint32_t pages[kPages];
     for (int p = 0; p < kPages; ++p)
         if (!(pages[p] = api->register_child_submenu(menu, titles[p][0], titles[p][1]))) return -3;
@@ -351,7 +353,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     api->add_slider(pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel",
                     scale > 0 ? scale : 1.0f, 0.2f, 5.0f, 0.1f, onMouse, 0);
     if (uint32_t colors = api->register_child_submenu(pages[kRing], "Ring Color", "The color of the ring")) {
-        api->add_action(colors, "Match the Logo", "The main color of the selected station's logo", onRingLogo, 0);
+        api->add_action(colors, kStationLabel, "The selected station's own color: the main color of its logo", onStationColor, 0);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this ring color", onRingColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 0);
@@ -366,7 +368,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(fonts, i ? g_fonts[i].c_str() : "Game Font", "Use this font on the wheel", onFont, i);
     }
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Text Color", "The color of all the text")) {
-        api->add_action(colors, "Match the Ring", "The color the selected station's ring has", onTextRing, 0);
+        api->add_action(colors, kStationLabel, "The selected station's own color", onStationColor, 1);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);
@@ -382,12 +384,28 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(effects, kEffectNames[i], "Use this text effect", onEffect, i);
     if (uint32_t colors = api->register_child_submenu(pages[kText], "Effect Color", "The color of the outline, shadow or glow")) {
         api->add_action(colors, "Automatic", "Black, or white around dark text", onEffectAuto, 0);
+        api->add_action(colors, kStationLabel, "The selected station's own color", onStationColor, 3);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this effect color", onEffectColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 5);
     }
+    if (uint32_t shapes = api->register_child_submenu(pages[kWheel], "Wheel Shape", "The line the stations sit on; the background takes the same shape"))
+        for (uintptr_t i = 0; i < static_cast<uintptr_t>(kWheelShapeCount); ++i)
+            api->add_action(shapes, kWheelShapeNames[i], kWheelShapeAbout[i], onWheelShape, i);
+    if (uint32_t colors = api->register_child_submenu(pages[kBackPage], "Background Color", "The color of the background behind the wheel")) {
+        api->add_action(colors, kStationLabel, "The selected station's own color", onStationColor, 4);
+        for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
+            api->add_action(colors, kColors[i], "Use this background color", onBackColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 9);
+    }
+    if (uint32_t colors = api->register_child_submenu(pages[kBackPage], "Border Color", "The color of the line around the background")) {
+        api->add_action(colors, kStationLabel, "The selected station's own color", onStationColor, 5);
+        for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
+            api->add_action(colors, kColors[i], "Use this border color", onBorderColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 10);
+    }
     if (uint32_t colors = api->register_child_submenu(pages[kSeek], "Seek Bar Color", "The color of the seek bars")) {
-        api->add_action(colors, "Match the Ring", "The color the station's ring has", onSeekRing, 0);
+        api->add_action(colors, kStationLabel, "The station's own color", onStationColor, 2);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this seek bar color", onSeekColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 2);
