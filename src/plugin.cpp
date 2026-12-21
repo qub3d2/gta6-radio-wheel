@@ -761,7 +761,10 @@ void slowDown(bool on);
 void stopFilter();
 void podSave();
 
+#include "soundprobe.h"
+
 void onUnload() {
+    probe::stop();
     podSave();
     slowDown(false);
     stopFilter();
@@ -1947,9 +1950,85 @@ bool settingsChanged() {
     return changed && !first;
 }
 
+// ---- self test ---------------------------------------------------------------------------------------------
+// With a file RadioWheel\selftest.txt beside the plugin, the wheel tries itself out once the game is in the world:
+// it reads the radio, switches to another station and back, and shows itself for a few seconds. Every step goes to
+// RadioWheel.log as "selftest: ...", so a game layer can be checked without anyone at the keyboard.
+
+std::atomic<bool> g_selfOpen{false};  // the wheel is shown by the test: closing it tunes nothing
+
+void selfTest() {
+    static int step = GetFileAttributesA((g_dir + "RadioWheel\\selftest.txt").c_str()) != INVALID_FILE_ATTRIBUTES ? 0 : -1;
+    static ULONGLONG at = 0;
+    static int from = kOff, fails = 0;
+    if (step < 0) return;
+    const ULONGLONG now = GetTickCount64();
+    auto check = [](bool ok, const char* what) {
+        if (!ok) ++fails;
+        logf("selftest: %s %s", ok ? "ok  " : "FAIL", what);
+        return ok;
+    };
+    if (step == 0) {  // in the world for ten seconds on end
+        const Ped me = PLAYER::PLAYER_PED_ID();
+        const bool world = ENTITY::DOES_ENTITY_EXIST(me) && CAM::IS_SCREEN_FADED_IN() && AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS() > 0;
+        if (!world) at = 0;
+        else if (!at) at = now;
+        else if (now - at >= 10000) step = 1;
+        return;
+    }
+    if (step == 1) {
+        logf("selftest: start, game base %p", static_cast<void*>(g_base));
+        check(g_sitesOk, "the radio code is build 1.0.2.1's");
+        unsigned char* g = g_sitesOk ? audioGlobal() : nullptr;
+        check(g != nullptr, "audio global found");
+        const int unlocked = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
+        logf("selftest: %d stations unlocked, %u in the game's list", unlocked, g ? *reinterpret_cast<uint32_t*>(g + 0x840) : 0);
+        Radio r{};
+        const bool radio = g && findRadio(0, r);
+        check(radio, "radio emitter found");
+        const bool car = inRadioVehicle();
+        from = radio ? heardStation() : kOff;
+        logf("selftest: %s, radio %s, station heard %d", car ? "in a vehicle with a radio" : "on foot", radio && radioOn(r) ? "on" : "off", from);
+        const std::string name = stationLabel(0);
+        check(!name.empty() && name.rfind("Station ", 0) != 0, ("station 0 is named \"" + name + "\"").c_str());
+        const Song& s = songOn(0);
+        check(!s.title.empty() || !s.artist.empty(), ("station 0 plays \"" + s.title + "\" / \"" + s.artist + "\"").c_str());
+        check(g_texBadge >= 0 && g_texOff >= 0, "wheel images loaded");
+        if (radio) {
+            const int target = from == kOff || from >= unlocked ? 0 : (from + 1) % unlocked;
+            tuneTo(target);
+            check(heardStation() == target, ("switched to station " + std::to_string(target)).c_str());
+        }
+        g_selfOpen = true;
+        at = GetTickCount64();
+        step = 2;
+        return;
+    }
+    if (step == 2 && now - at >= 1500) {
+        logf("selftest: wheel shown");  // the moment for a screenshot
+        step = 3;
+        return;
+    }
+    if (step == 3 && now - at >= 6000) {
+        g_selfOpen = false;
+        step = 4;
+        return;
+    }
+    if (step == 4 && now - at >= 7000) {
+        Radio r{};
+        if (g_sitesOk && findRadio(0, r)) {
+            tuneTo(from);
+            check(heardStation() == from, from == kOff ? "radio turned off again" : "switched back");
+        }
+        logf("selftest: done, %s", fails ? (std::to_string(fails) + " FAILED").c_str() : "all passed");
+        step = -1;
+    }
+}
+
 void scriptMain() {
     loadLook();
     g_sitesOk = checkSites();
+    if (_stricmp(iniGet("RadioWheel", "SoundProbe", "no").c_str(), "yes") == 0) probe::start();
     podRestore();
     readStations();
     {
@@ -2053,6 +2132,7 @@ void scriptMain() {
                 if (slot.station != kOff) slot.logo = logoFile(slot.file);
         }
         if (stationsChanged() && open && !pods && !page(pageNow)) page(kRadioPage);
+        selfTest();
         combo.tick(open, pods);
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
@@ -2062,7 +2142,7 @@ void scriptMain() {
             warmLogos();
         }
         // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
-        const bool keroMenu = g_keroMenu.load(), preview = keroMenu && g_keroPreview.load();
+        const bool keroMenu = g_keroMenu.load(), self = g_selfOpen.load(), preview = (keroMenu && g_keroPreview.load()) || self;
         bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
         // A middle click on the open wheel turns the radio on or off and closes the wheel, until the key is let go.
         // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
@@ -2072,7 +2152,7 @@ void scriptMain() {
         if (!open) g_power = 0;
         if (spent) want = false;
         if (!open && want) {
-            if (wheelUsable()) {
+            if (wheelUsable() || self) {
                 current = heardStation();
                 if (current != kOff && current != podStation()) lastStation = current;
                 touched = -1;
@@ -2258,7 +2338,7 @@ void scriptMain() {
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held && g_padStyle != 3, hints);
-            if (!want || !wheelUsable()) {
+            if (!want || !(wheelUsable() || self)) {
                 g_capture = false;
                 g_scroll = false;
                 g_podKeys = false;
@@ -2308,6 +2388,7 @@ void scriptMain() {
                 pods = false;
             }
         }
+        probe::frame(open);
         g_filter.frame(open && g_on[kFilter]);
         g_blur.frame(open && g_on[kBlur]);
         // Tells the Custom Radio mod when Custom is on the headphones, so it plays there too (radiolink.h)
