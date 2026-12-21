@@ -56,10 +56,10 @@ The Thrillbilly and black and white screenshots were taken during development, s
 
 | Action | Keyboard and mouse | Controller |
 |---|---|---|
-| Open the wheel | Hold **Z** | Hold **LB**, then hold **D-pad Left** |
+| Open the wheel | Hold **Z** | Hold **D-pad Left** for a moment (hold **LB** first for the game's own radio menu) |
 | Choose | Move the mouse | Right stick |
 | Switch to it | Let go of Z | Let go |
-| Back to the last station | Tap Z | Tap D-pad Left while holding LB |
+| Back to the last station | Tap Z | Tap D-pad Left |
 | Favorites / Radio / On Demand | Mouse wheel | Click the right stick |
 | Add or remove a favorite | Left mouse button | Y |
 | Move a station | Hold the right mouse button and move | Hold X and move the stick |
@@ -118,19 +118,21 @@ Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you ru
 
 **Kerosene.** With [Kerosene](https://github.com/ACDevkit/Kerosene) 0.10.0 or later installed, copy `RadioWheel.asi`, `RadioWheel.ini` and the `RadioWheel` folder next to `Kerosene.asi`, as for any ViceHook plugin. The wheel then shows up as one of Kerosene's addons: **Addons > Radio Wheel** has every setting, the saved looks, and favorites and hidden stations. **Show the Wheel** on that page keeps the wheel on screen while you change things. While Kerosene's menu is open, the wheel's key is left to the menu, so typing in its search doesn't open the wheel.
 
-Kerosene's own ViceHook has no way to keep controller buttons from the game yet, so the wheel's [controller combo](#controller) is off with it. Keyboard and mouse work.
+The controller works with Kerosene's own ViceHook too: see [Controller](#controller) for what the wheel keeps from the game there.
 
 **Other layers.** The wheel goes in the same `mods` folder as ViceHook, wherever your layer keeps it ([Compatibility](#compatibility) has the folder for the builds tested, and Kerosene's [install guide](https://kerosene.gg/docs/) lists the folder for each). `RadioWheel.log` says which program it runs in, and how the mouse is kept from turning the camera: vodka has a window of its own for that, and on other layers the wheel uses the window the game's raw mouse input goes to. If the camera still turns while the wheel is open, or anything else is off, please open an issue with the log.
 
 ### Controller
 
-The controller combo (LB, then D-pad Left, unless you choose others) has to keep those buttons from the game, which ViceHook can't do yet. Apply the patch to ViceHook's source and build it:
+Hold **D-pad Left** and the wheel opens in place of the game's own radio menu; the right stick points at a station. For the game's menu, hold **LB** first, then D-pad Left. Both buttons can be changed (`PadComboPress`, `PadComboHold`).
+
+On game build 1.0.2.1 the wheel keeps D-pad Left and the right stick from the game by itself, with any ViceHook. Its other buttons (and another button than D-pad Left, if you choose one) reach the game too unless ViceHook can keep single buttons from it, which takes a patch to ViceHook's source:
 
 ```
 git am path/to/vicehook-block-game-pad.patch
 ```
 
-Without the patch everything else works, and `RadioWheel.log` says that the combo is off.
+A DualShock 4 on Bluetooth is read by the wheel itself: ViceHook 0.15 can't read one (its reports are longer than ViceHook reads).
 
 ### Logos and the game's font
 
@@ -282,9 +284,9 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 |---|---|---|---|
 | `Key` | `Z` | A letter, a digit, `F1` to `F24`, `Tab`, `CapsLock`, `Alt`, `Ctrl`, `Shift`, `Mouse3` to `Mouse5` | The key to hold |
 | `MouseScale` | `1.0` | 0.05 to 20 | How far the mouse moves the selection |
-| `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller with a button combo |
-| `PadComboHold` | `LB` | A controller button (below) | The combo's first button, held |
-| `PadComboPress` | `Left` | A controller button | The combo's second button, pressed while the first is held. In Menyoo: **Wheel > Controller Combo** |
+| `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller |
+| `PadComboHold` | `LB` | A controller button (below) | Held first, this button leaves the next one to the game: its own radio menu comes up |
+| `PadComboPress` | `Left` | A controller button | The button that opens the wheel while held. In Menyoo: **Wheel > Controller Button** |
 | `PadPage` | `RS` | A controller button | Radio / On Demand / Favorites |
 | `PadFavorite` | `Y` | A controller button, or `none` | Radio pages: add or remove a favorite |
 | `PadMove` | `X` | A controller button, or `none` | Radio pages: hold to move a station |
@@ -321,6 +323,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `WheelBorderWidth` | 100 | 50 to 400 | How thick that line is |
 | `BackgroundDim` | 0 | 0 to 90 | How much the game darkens behind the wheel |
 | `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
+| `PadHoldTime` | 250 | 0 to 1000 | How long the controller button is held before the wheel opens, in milliseconds. 0: at once. A shorter press is a tap: back to the station before |
 | `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |
 | `FilterStrength` | 90 | 10 to 100 | How strong the screen filter is |
 | `BlurStrength` | 100 | 10 to 100 | How strong the blur is |
@@ -344,7 +347,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 |---|---|
 | Numbers in place of logos | The logos aren't included. See [Logos and the game's font](#logos-and-the-games-font). |
 | The wheel doesn't open | You need to be in a vehicle with a radio, or on foot with the radio playing on headphones. |
-| The controller combo does nothing | It needs the [patched ViceHook](#controller), and its first button (LB unless you changed `PadComboHold`) has to be held first. |
+| The controller does nothing | Check `PadCombo=yes`, and that `RadioWheel.log` doesn't say the game's input table isn't build 1.0.2.1's. Holding LB (`PadComboHold`) first leaves D-pad Left to the game on purpose. |
 | Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
 | The game feels wrong after using slow motion | A known problem with `GameSpeed` below 100: movement, camera or frame rate can stay off until a restart. Set it back to 100 and restart the game. |
 | Settings aren't in Kerosene | `ViceHook.log` has lines starting with `addon`: the wheel has to be in the same folder as `Kerosene.asi`, and switched on under Settings > Advanced > Addon Settings. |

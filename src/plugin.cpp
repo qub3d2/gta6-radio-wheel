@@ -769,9 +769,15 @@ void podSave();
 
 #include "soundprobe.h"
 #include "menusound.h"
+#include "controlprobe.h"
+#include "padreader.h"
+#include "srcblock.h"
+#include "menus.h"
 
 void onUnload() {
     probe::stop();
+    padreader::stop();
+    srcblock::releaseAll(g_base);
     podSave();
     slowDown(false);
     stopFilter();
@@ -1347,7 +1353,7 @@ void loadLook() {
         double d = strtod(t.c_str(), &end);
         if (end == t.c_str() || !(d >= -1e6 && d <= 1e6)) d = v.def;
         d = (std::min)((std::max)(d, static_cast<double>(v.min)), static_cast<double>(v.max));
-        g_num[i] = static_cast<float>(i == kFadeTime || i == kSkip ? d : d / 100);
+        g_num[i] = static_cast<float>(i == kFadeTime || i == kSkip || i == kPadHold ? d : d / 100);
     }
     std::string dir = g_dir + "RadioWheel\\";
     g_texBadge = createTexture((dir + (g_on[kRound] ? "badge_round.png" : "badge_square.png")).c_str());
@@ -1967,13 +1973,15 @@ void stopFilter() {
     g_blur.stop();
 }
 
-// The controller's way in: hold LB, then D-pad Left (PadComboHold, PadComboPress). Alone, LB is the game's weapon wheel
-// and D-pad Left its radio menu, so the combo is kept from the game until both are let go, and the right stick until
-// it's back in the middle.
-// blockGamePad is a addition to ViceHook (patches/vicehook-block-game-pad.patch); without it the combo is off.
+// The controller's way in: hold D-pad Left (PadComboPress), which is the game's own radio menu. With LB (PadComboHold)
+// held first, D-pad Left is left to the game and its menu comes up instead.
+// With ViceHook's blockGamePad (patches/vicehook-block-game-pad.patch) the wheel's buttons are kept from the game, and
+// the right stick until it's back in the middle; without it the game sees them too.
 class PadCombo {
 public:
-    bool held = false;       // the combo is down: the wheel should be open
+    bool held = false;       // D-pad Left is down for the wheel, and has been for PadHoldTime: it should be open
+    bool tapped = false;     // let go before that, this frame
+    bool away = false;       // one of the game's menus is up: the button is the game's
     VhPad pad{};
     WORD pressed = 0;  // of the wheel's own buttons below, since the last frame
 
@@ -1981,40 +1989,84 @@ public:
         static const auto block = reinterpret_cast<void (*)(WORD, BOOL)>(
             GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "blockGamePad"));
         static bool told = false;
-        if (!block && !told) logf("this ViceHook.dll has no blockGamePad: the controller combo is off");
+        if (!block && !told) logf("this ViceHook.dll has no blockGamePad: the game sees the wheel's controller buttons too");
         told = true;
         if (!getPadState(&pad)) pad = {};
+        padreader::merge(&pad);
         padStyleTick();
         const bool lb = pad.buttons & g_pad.hold, left = pad.buttons & g_pad.press;
         const ULONGLONG now = GetTickCount64();
-        if (!lb) armed_ = false;
-        else if (!left) armed_ = true;  // LB first: D-pad Left first is the game's own menu
-        const bool usable = block && g_on[kPadCombo];
-        held = usable && armed_ && left;
+        const bool usable = g_on[kPadCombo] && !away;
+        tapped = usable && !left && wasLeft_ && !gameMenu_ && !held;
+        if (!left) gameMenu_ = false;
+        else if (!wasLeft_) gameMenu_ = lb, downAt_ = now;  // LB first: the game's own menu, until D-pad Left is let go
+        wasLeft_ = left;
+        held = usable && left && !gameMenu_ && now - downAt_ >= static_cast<ULONGLONG>(g_num[kPadHold]);
         const WORD podButtons = g_pad.page | g_pad.play | g_pad.next | g_pad.prev | g_pad.back | g_pad.ahead;
         const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page | g_pad.power | (g_on[kEdit] ? g_pad.star | g_pad.move : 0) : 0;
-        pressed = block ? pad.buttons & ~last_ & mine : 0;
+        pressed = pad.buttons & ~last_ & mine;
         last_ = pad.buttons;
-        if (!block) return;
-        kept_ = mine | (kept_ & pad.buttons);  // until let go, also after the wheel has closed
+        // The wheel's own buttons and the four face buttons are kept from the game while the wheel is up (a press
+        // meant for the wheel would punch, jump or brake), and each until it is let go, also after the wheel closed.
+        const WORD face = open && held ? 0xF000 : 0;
+        kept_ = mine | face | (kept_ & pad.buttons);
+        if (!block) {
+            // Without blockGamePad what the game has mapped to D-pad Left, its radio menu among it, is switched off
+            // while the button is the wheel's, and the right stick's (the camera) while the wheel is open and until
+            // the stick is back in the middle (srcblock.h). The same for the buttons kept above. Of the d-pad only
+            // Left is known there.
+            static const bool can = g_sitesOk && memcmp(g_base + 0x1D6990, "\x88\x51\x41\x8B\x41\x1C", 6) == 0;
+            static bool said = false;
+            if (!can && !said) logf("the game's input table isn't build 1.0.2.1's: the game sees the wheel's controller buttons too");
+            said = true;
+            if (!can) return;
+            if (open && held) closedAt_ = now;
+            else if (std::abs(static_cast<int>(pad.thumbRX)) + std::abs(static_cast<int>(pad.thumbRY)) < 9000 || now - closedAt_ > 1000) closedAt_ = 0;
+            if (usable && wheelUsable() && left && !gameMenu_ && g_pad.press == 0x0004) srcblock::hold(srcblock::g_left, g_base, srcblock::kPadLeft);
+            else srcblock::release(srcblock::g_left, g_base, srcblock::kPadLeft);
+            for (auto& b : srcblock::kButtons) {
+                if (kept_ & b.pad) srcblock::hold(srcblock::g_button[b.source - 0x3000], g_base, b.source);
+                else srcblock::release(srcblock::g_button[b.source - 0x3000], g_base, b.source);
+            }
+            if (closedAt_) {
+                srcblock::hold(srcblock::g_stickX, g_base, srcblock::kRightX);
+                srcblock::hold(srcblock::g_stickY, g_base, srcblock::kRightY);
+            } else {
+                release(false);
+            }
+            return;
+        }
         if (open) {
-            blocking_ = lb || left;
+            blocking_ = left;
             closedAt_ = now;
         }
-        if (!lb && !left) blocking_ = false;
+        if (!left) blocking_ = false;
         // a stick still pushed as the wheel closes would jerk the camera
         if (!open && (std::abs(static_cast<int>(pad.thumbRX)) + std::abs(static_cast<int>(pad.thumbRY)) < 9000 ||
                       now - closedAt_ > 1000))
             closedAt_ = 0;
-        WORD buttons = kept_ | (blocking_ ? g_pad.hold | g_pad.press : 0);
-        // ahead of the press, so that the game never sees its first frame
-        if (usable && armed_ && wheelUsable()) buttons |= g_pad.press;
+        WORD buttons = kept_ | (blocking_ ? g_pad.press : 0);
+        if (usable && wheelUsable()) {
+            // ahead of the press, so that the game never sees its first frame
+            if (!lb && !gameMenu_) buttons |= g_pad.press;
+            // the game's menu is D-pad Left alone: with LB it would be on its weapon wheel
+            if (gameMenu_ || (lb && !left)) buttons |= g_pad.hold;
+        }
         if (buttons || closedAt_) block(buttons, closedAt_ != 0);
+    }
+
+    // Hands back what was switched off for the wheel: on unload too
+    void release(bool all = true) {
+        if (all) srcblock::release(srcblock::g_left, g_base, srcblock::kPadLeft);
+        srcblock::release(srcblock::g_stickX, g_base, srcblock::kRightX);
+        srcblock::release(srcblock::g_stickY, g_base, srcblock::kRightY);
     }
 
 private:
     WORD last_ = 0, kept_ = 0;
-    bool armed_ = false;
+    bool wasLeft_ = false;
+    ULONGLONG downAt_ = 0;
+    bool gameMenu_ = false;
     bool blocking_ = false;
     ULONGLONG closedAt_ = 0;  // last time the wheel was open; 0: the stick is the game's
 };
@@ -2174,6 +2226,8 @@ void scriptMain() {
     loadLook();
     g_sitesOk = checkSites();
     if (_stricmp(iniGet("RadioWheel", "SoundProbe", "no").c_str(), "yes") == 0) probe::start();
+    padreader::g_log = logf;
+    if (_stricmp(iniGet("RadioWheel", "ControlProbe", "no").c_str(), "yes") == 0) controlprobe::start(g_base);
     podRestore();
     readStations();
     {
@@ -2278,7 +2332,13 @@ void scriptMain() {
         }
         if (stationsChanged() && open && !pods && !page(pageNow)) page(kRadioPage);
         selfTest();
+        // Not over the game's own menus: on foot with headphones the wheel's button is also theirs
+        static const bool screens = g_sitesOk && memcmp(g_base + 0x1D6990, "\x88\x51\x41\x8B\x41\x1C", 6) == 0;
+        const char* const gameScreen = screens ? menus::screen(g_base) : nullptr;
+        // there, and in Kerosene's menu, the button is theirs altogether: nothing of it is kept from the game
+        combo.away = gameScreen || g_keroMenu.load();
         combo.tick(open, pods);
+        controlprobe::tick(combo.pad.buttons);
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
         static ULONGLONG warmAt = 0;
@@ -2288,7 +2348,22 @@ void scriptMain() {
         }
         // In Kerosene's menu the keyboard types; its Radio Wheel page can show the wheel there instead (kerosene.h)
         const bool keroMenu = g_keroMenu.load(), self = g_selfOpen.load(), preview = (keroMenu && g_keroPreview.load()) || self;
-        bool want = (g_keyDown.load() && !keroMenu) || combo.held || preview;
+        {
+            static const char* told = nullptr;
+            if (gameScreen && gameScreen != told && (g_keyDown.load() || combo.held)) logf("%s is up: the wheel stays closed", told = gameScreen);
+            if (!gameScreen) told = nullptr;
+        }
+        bool want = ((g_keyDown.load() || combo.held) && !keroMenu && !gameScreen) || preview;
+        // A tap of the controller's button, let go before the wheel came up: back to the station before
+        if (combo.tapped && g_on[kQuickTap] && !open && !keroMenu && !gameScreen && wheelUsable()) {
+            const int now = heardStation(), before = now == kOff || now != g_lastHeard ? g_lastHeard : g_heardBefore;
+            if (before != kOff && before != now) {
+                const int loaded = before == podStation() ? podNow().ep : -1;
+                if (loaded >= 0) podLoad(loaded);  // at its place
+                if (g_on[kSounds] && now == kOff) menusound::play(menusound::kPower, menusound::kRadioSet);
+                tuneTo(before);
+            }
+        }
         // A middle click on the open wheel turns the radio on or off and closes the wheel, until the key is let go.
         // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
         static bool power = false, spent = false;

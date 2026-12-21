@@ -9,7 +9,7 @@ enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
     kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kBlurStrength,
     kSeekLength, kStationSize, kTitleSize, kArtistSize,
-    kBackOpacity, kBackSize, kBorderOpacity, kBorderWidth, kSpacing, kLogoSize, kNumbers
+    kBackOpacity, kBackSize, kBorderOpacity, kBorderWidth, kSpacing, kLogoSize, kPadHold, kNumbers
 };
 struct Number {
     const char* key;
@@ -49,6 +49,7 @@ const Number kNumber[kNumbers] = {
     {"WheelBorderWidth", kBackPage, "Border Width", "How thick the line around the background is, in percent", 100, 50, 400, 25},
     {"StationSpacing", kWheel, "Station Spacing", "How far the stations are from each other, in percent. The logos keep their size, so the wheel grows and shrinks with it; set low, they overlap", 100, 50, 150, 5},
     {"LogoSize", kLogos, "Logo Size", "Size of every logo, in percent. The wheel keeps its size, so smaller logos have more room between them", 100, 50, 200, 5},
+    {"PadHoldTime", kWheel, "Controller Hold Time", "How long the controller button is held before the wheel opens, in milliseconds. 0: at once", 250, 0, 1000, 50},
 };
 
 // Choices of two words, the first one the default.
@@ -74,7 +75,7 @@ const Switch kSwitch[kSwitches] = {
     {"TitleCase", kText, "caps", "normal", false, "Song Title in Caps", "On: SONG TITLE. Off: Song Title."},
     {"ArtistCase", kText, "caps", "normal", true, "Artist in Caps", "On: ARTIST. Off: Artist."},
     {"ArtistFirst", kText, "yes", "no", true, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
-    {"PadCombo", kWheel, "yes", "no", true, "Controller Combo", "Hold LB, then D-pad Left (or the buttons chosen under Controller Combo) to open the wheel"},
+    {"PadCombo", kWheel, "yes", "no", true, "Controller", "Hold D-pad Left (or the button chosen under Controller Button) to open the wheel"},
     {"Filter", kFxPage, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
     {"OnDemand", kWheel, "yes", "no", true, "On Demand", "The podcast page: scroll down, or click the right stick, while the wheel is open"},

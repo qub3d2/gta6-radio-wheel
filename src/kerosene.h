@@ -39,7 +39,7 @@ ColorRow colorRow[] = {
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
 const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
                                   {"RB", "Left"}, {"RB", "Right"}, {"Back", "Left"}, {"LS", "RS"}};
-const char* const kComboNames[] = {"LB + Left", "LB + Right", "LB + Down", "LB + Up", "RB + Left", "RB + Right", "Back + Left", "LS + RS"};
+const char* const kComboNames[] = {"Left (LB first: game's menu)", "Right (LB first: game's)", "Down (LB first: game's)", "Up (LB first: game's)", "Left (RB first: game's menu)", "Right (RB first: game's)", "Left (Back first: game's)", "RS (LS first: game's)"};
 const char* const kPadKeys[][2] = {{"PadComboHold", "LB"}, {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"}, {"PadPrevEpisode", "RB"},
                                    {"PadPlayPause", "X"},  {"PadSkipBack", "B"},      {"PadSkipAhead", "A"},   {"PadPage", "RS"},
                                    {"KeyNextEpisode", "Space"}, {"KeyPrevEpisode", "Ctrl"}, {"KeyPlayPause", "Shift"},
@@ -382,7 +382,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         switchRow[i] = a->add_toggle(c, pages[kSwitch[i].page], kSwitch[i].label, kSwitch[i].about, switchOn(static_cast<int>(i)), onSwitch, reinterpret_cast<void*>(i));
     for (uintptr_t i = 0; i < kNumbers; ++i) {
         const Number& n = kNumber[i];
-        const char* fmt = i == kFadeTime ? "%d ms" : i == kSkip ? "%d s" : "%d%%";
+        const char* fmt = i == kFadeTime || i == kPadHold ? "%d ms" : i == kSkip ? "%d s" : "%d%%";
         numberRow[i] = a->add_int(c, pages[n.page], n.label, n.about, numberNow(static_cast<int>(i)), n.min, n.max, n.step, fmt, onNumber, reinterpret_cast<void*>(i));
     }
     for (uintptr_t i = 0; i < sizeof colorRow / sizeof *colorRow; ++i) {
@@ -419,7 +419,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     if (!hookIniPath().empty()) a->add_toggle(c, pages[kWheel], kInFrameLabel, kInFrameAbout, hookInFrame(hookIniPath()) == 1, onInFrame, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
-    comboRow = a->add_list(c, pages[kWheel], "Controller Combo", "Hold the first button, then press the second.", kComboNames, 8, comboNow(), onCombo, nullptr);
+    comboRow = a->add_list(c, pages[kWheel], "Controller Button", "Held, it opens the wheel. With the other button held first it is left to the game.", kComboNames, 8, comboNow(), onCombo, nullptr);
 
     listed.clear();
     looks.clear();

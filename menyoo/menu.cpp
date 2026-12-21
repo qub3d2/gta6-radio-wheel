@@ -38,7 +38,7 @@ std::string g_ini;
 
 const char* const kColors[] = {"Blue", "White", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Purple", "Pink"};
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
-// Controller combos: the button held, then the one pressed
+// Controller buttons: the one that leaves the other to the game when held first, then the one that opens the wheel
 const char* const kCombos[][2] = {{"LB", "Left"}, {"LB", "Right"}, {"LB", "Down"}, {"LB", "Up"},
                                   {"RB", "Left"}, {"RB", "Right"}, {"Back", "Left"}, {"LS", "RS"}};
 const char* const kPadKeys[][2] = {{"PadComboHold", "LB"},   {"PadComboPress", "Left"}, {"PadNextEpisode", "Y"},
@@ -133,8 +133,8 @@ void onReset(uintptr_t) {
 void onCombo(uintptr_t i) {
     set("PadComboHold", kCombos[i][0]);
     set("PadComboPress", kCombos[i][1]);
-    const std::string t = std::string("Hold ") + kCombos[i][0] + ", then press " + kCombos[i][1];
-    g_api->notify("Radio Wheel", "Controller Combo", t.c_str());
+    const std::string t = std::string("Hold ") + kCombos[i][1] + "; with " + kCombos[i][0] + " first it is the game's";
+    g_api->notify("Radio Wheel", "Controller Button", t.c_str());
 }
 
 // ---- presets: the ones in settings.h, then the saved ones, mods\RadioWheel\looks\<name>.ini ----
@@ -416,9 +416,9 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     if (uint32_t styles = api->register_child_submenu(pages[kControls], "Controller Buttons", "Xbox or PlayStation buttons in the controls"))
         for (uintptr_t i = 0; i < static_cast<uintptr_t>(kPadStyleCount); ++i)
             api->add_action(styles, kPadStyles[i], i == 3 ? "Keys and mouse buttons, also while a controller is used" : i ? "Always show these buttons" : "Go by the controller that is plugged in", onPadStyle, i);
-    if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Combo", "Hold the first button, then press the second"))
+    if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Button", "Held, it opens the wheel. With the other button held first it is left to the game"))
         for (uintptr_t i = 0; i < sizeof kCombos / sizeof *kCombos; ++i)
-            api->add_action(combos, (std::string(kCombos[i][0]) + " + " + kCombos[i][1]).c_str(), "Use this combo", onCombo, i);
+            api->add_action(combos, (std::string(kCombos[i][1]) + " (" + kCombos[i][0] + " first: game's)").c_str(), "Use this button", onCombo, i);
     if (uint32_t keys = api->register_child_submenu(pages[kWheel], "Wheel Key", "The key to hold to open the wheel"))
         for (uintptr_t i = 0; i < sizeof kKeys / sizeof *kKeys; ++i)
             api->add_action(keys, kKeys[i], "Hold this key to open the wheel", onKey, i);
