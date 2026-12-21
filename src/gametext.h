@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 #pragma warning(push, 0)
 namespace Gdiplus {
 using std::max;
@@ -20,6 +21,27 @@ using std::min;
 #pragma warning(pop)
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "gdi32.lib")
+
+// What goes around the text, as bits: an outline, a drop shadow, a glow. In the colour TextFx::rgb.
+enum { kFxOutline = 1, kFxShadow = 2, kFxGlow = 4 };
+struct TextFx {
+    int bits = kFxOutline;
+    uint32_t rgb = 0;
+    // The end of a rendered line's file name: lines with the plain black (or white) outline keep the names they had.
+    std::string tag(uint32_t textRgb) const {
+        const bool dark = (textRgb >> 16 & 255) + (textRgb >> 8 & 255) + (textRgb & 255) < 200;
+        if (!bits) return "n";
+        if (bits == kFxOutline && rgb == (dark ? 0xFFFFFFu : 0u)) return "";
+        char b[24];
+        snprintf(b, sizeof b, "e%d_%06X", bits, rgb);
+        return b;
+    }
+    // Room around the line for the effect, in pixels.
+    int pad(float size, float least) const {
+        const float f = bits & kFxGlow ? 0.45f : bits & kFxShadow ? 0.22f : least;
+        return static_cast<int>(std::ceil(size * (std::max)(f, least))) + 1;
+    }
+};
 
 struct TextImage {
     int w = 0, h = 0;  // pixels
@@ -204,18 +226,86 @@ inline bool pngSize(const std::string& path, int* w, int* h) {
     return ok && *w > 0 && *h > 0;
 }
 
+// The drop shadow and the glow, put under what is drawn on `bmp` so far: made from its alpha. size: the text's em.
+inline void textShade(Gdiplus::Bitmap& bmp, const TextFx& fx, float size) {
+    using namespace Gdiplus;
+    if (!(fx.bits & (kFxShadow | kFxGlow))) return;
+    const int w = static_cast<int>(bmp.GetWidth()), h = static_cast<int>(bmp.GetHeight());
+    Rect all(0, 0, w, h);
+    BitmapData d;
+    if (bmp.LockBits(&all, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppARGB, &d) != Ok) return;
+    auto px = [&](int x, int y) { return static_cast<BYTE*>(d.Scan0) + y * d.Stride + x * 4; };  // B G R A
+    std::vector<float> a(static_cast<size_t>(w) * h), t(a.size());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) a[static_cast<size_t>(y) * w + x] = px(x, y)[3] / 255.0f;
+    // three box blurs, near enough a Gaussian
+    auto blur = [&](std::vector<float>& v, int r) {
+        if (r < 1) return;
+        for (int pass = 0; pass < 3; ++pass) {
+            for (int y = 0; y < h; ++y) {
+                float sum = 0;
+                for (int x = -r; x <= r; ++x) sum += x >= 0 && x < w ? v[static_cast<size_t>(y) * w + x] : 0;
+                for (int x = 0; x < w; ++x) {
+                    t[static_cast<size_t>(y) * w + x] = sum / (2 * r + 1);
+                    if (x - r >= 0) sum -= v[static_cast<size_t>(y) * w + x - r];
+                    if (x + r + 1 < w) sum += v[static_cast<size_t>(y) * w + x + r + 1];
+                }
+            }
+            for (int x = 0; x < w; ++x) {
+                float sum = 0;
+                for (int y = -r; y <= r; ++y) sum += y >= 0 && y < h ? t[static_cast<size_t>(y) * w + x] : 0;
+                for (int y = 0; y < h; ++y) {
+                    v[static_cast<size_t>(y) * w + x] = sum / (2 * r + 1);
+                    if (y - r >= 0) sum -= t[static_cast<size_t>(y - r) * w + x];
+                    if (y + r + 1 < h) sum += t[static_cast<size_t>(y + r + 1) * w + x];
+                }
+            }
+        }
+    };
+    std::vector<float> e(a.size(), 0.0f);
+    if (fx.bits & kFxGlow) {
+        std::vector<float> glow = a;
+        blur(glow, (std::max)(static_cast<int>(size * 0.07f + 0.5f), 1));
+        for (size_t i = 0; i < e.size(); ++i) e[i] = (std::min)(glow[i] * 2.4f, 1.0f);
+    }
+    if (fx.bits & kFxShadow) {
+        std::vector<float> shadow = a;
+        blur(shadow, static_cast<int>(size * 0.02f + 0.5f));
+        const int off = (std::max)(static_cast<int>(size * 0.075f + 0.5f), 1);
+        for (int y = off; y < h; ++y)
+            for (int x = off; x < w; ++x) {
+                const size_t i = static_cast<size_t>(y) * w + x;
+                e[i] = (std::max)(e[i], (std::min)(shadow[i - static_cast<size_t>(off) * w - off] * 0.9f, 1.0f));
+            }
+    }
+    const float er = static_cast<float>(fx.rgb >> 16 & 255), eg = static_cast<float>(fx.rgb >> 8 & 255), eb = static_cast<float>(fx.rgb & 255);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(y) * w + x;
+            const float under = e[i] * (1 - a[i]), out = a[i] + under;
+            if (under <= 0 || out <= 0) continue;
+            BYTE* p = px(x, y);
+            p[0] = static_cast<BYTE>((p[0] * a[i] + eb * under) / out + 0.5f);
+            p[1] = static_cast<BYTE>((p[1] * a[i] + eg * under) / out + 0.5f);
+            p[2] = static_cast<BYTE>((p[2] * a[i] + er * under) / out + 0.5f);
+            p[3] = static_cast<BYTE>(out * 255 + 0.5f);
+        }
+    bmp.UnlockBits(&d);
+}
+
 // The line `em` pixels high, shrunk to `room` pixels wide if it is longer. `dir` gets text\.
 inline TextImage renderText(const std::string& dir, const WheelFont& font, const std::string& utf8, int em, int room, uint32_t rgb,
-                            bool outline) {
+                            const TextFx& fx) {
+    const bool outline = (fx.bits & kFxOutline) != 0;
     using namespace Gdiplus;
     TextImage r;
     const std::wstring t = widen(utf8);
     if (t.empty() || em < 6) return r;
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
-    char name[96];
+    char name[160];
     snprintf(name, sizeof name, "text\\%016llx_%d_%d_%06X%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
-             outline ? "" : "n", font.tag.c_str());
+             fx.tag(rgb).c_str(), font.tag.c_str());
     if (pngSize(dir + name, &r.w, &r.h)) {
         r.path = dir + name;
         return r;
@@ -261,7 +351,7 @@ inline TextImage renderText(const std::string& dir, const WheelFont& font, const
                 lay(capital, L"H", size, &cap);
                 down = line / 2 - (cap.Y + cap.Height / 2);
             }
-            const int pad = static_cast<int>(std::ceil(size * 0.06f)) + 1;
+            const int pad = fx.pad(size, 0.06f);
             r.w = static_cast<int>(std::ceil(box.Width)) + 2 * pad;
             r.h = static_cast<int>(std::ceil(line)) + 2 * pad;
             if (box.Width > 0 && r.w < 8192) {
@@ -270,13 +360,13 @@ inline TextImage renderText(const std::string& dir, const WheelFont& font, const
                 g.SetSmoothingMode(SmoothingModeAntiAlias);
                 g.SetPixelOffsetMode(PixelOffsetModeHalf);
                 g.TranslateTransform(pad - box.X, pad + down);
-                const BYTE edgeTone = (rgb >> 16 & 255) + (rgb >> 8 & 255) + (rgb & 255) < 200 ? 255 : 0;  // white around dark text
-                Pen pen(Color(255, edgeTone, edgeTone, edgeTone), size * 0.11f);
+                Pen pen(Color(255, static_cast<BYTE>(fx.rgb >> 16), static_cast<BYTE>(fx.rgb >> 8), static_cast<BYTE>(fx.rgb)), size * 0.11f);
                 pen.SetLineJoin(LineJoinRound);
                 if (outline) g.DrawPath(&pen, &path);
                 SolidBrush fill(Color(255, static_cast<BYTE>(rgb >> 16), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb)));
                 g.FillPath(&fill, &path);
                 g.Flush();
+                textShade(bmp, fx, size);
                 static const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
                 CreateDirectoryA((dir + "text").c_str(), nullptr);
                 // written aside and then named, so a file by its name is always whole

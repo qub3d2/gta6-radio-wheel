@@ -38,7 +38,7 @@ const Number kNumber[kNumbers] = {
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
-    kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
+    kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
     kSeekBar, kSeekScale, kSwitches
 };
 struct Switch {
@@ -58,7 +58,6 @@ const Switch kSwitch[kSwitches] = {
     {"TitleCase", kText, "caps", "normal", false, "Song Title in Caps", "On: SONG TITLE. Off: Song Title."},
     {"ArtistCase", kText, "caps", "normal", true, "Artist in Caps", "On: ARTIST. Off: Artist."},
     {"ArtistFirst", kText, "yes", "no", true, "Artist Above Title", "On: artist, then title, as in GTA V. Off: title first."},
-    {"TextOutline", kText, "yes", "no", true, "Text Outline", "The black outline around the text"},
     {"PadCombo", kWheel, "yes", "no", true, "Controller Combo", "Hold LB, then D-pad Left (or the buttons chosen under Controller Combo) to open the wheel"},
     {"Filter", kWheel, "yes", "no", true, "Screen Filter", "The look of the game's Focus mode while the wheel is open"},
     {"OnFoot", kWheel, "yes", "no", true, "Use on Foot", "Open the wheel on foot while you listen to the radio on headphones"},
@@ -82,9 +81,22 @@ const char* const kAligns[] = {"Left", "Center", "Right"};
 const char* const kPadStyles[] = {"Auto", "Xbox", "PlayStation"};
 // The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
 // TextColor and SeekBarColor: ring (the selected station's ring colour), a name or RRGGBB.
-const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font"};
-const char* const kLookTextDef[] = {"logo", "white", "ring", "game"};
-const int kLookTexts = 4;
+// TextEffect: one of kEffects. TextEffectColor: auto (black, or white around dark text), a name or RRGGBB.
+const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font", "TextEffect", "TextEffectColor"};
+const char* const kLookTextDef[] = {"logo", "white", "ring", "game", "outline", "auto"};
+const int kLookTexts = 6;
+// What goes around the text. The bits are gametext.h's: 1 an outline, 2 a drop shadow, 4 a glow.
+const char* const kEffects[] = {"none", "outline", "shadow", "glow", "outline+shadow", "outline+glow"};
+const char* const kEffectNames[] = {"None", "Outline", "Drop Shadow", "Glow", "Outline and Shadow", "Outline and Glow"};
+const int kEffectBits[] = {0, 1, 2, 4, 3, 5};
+const int kEffectCount = 6;
+inline int effectIndex(const std::string& v) {
+    for (int i = 0; i < kEffectCount; ++i)
+        if (_stricmp(kEffects[i], v.c_str()) == 0) return i;
+    return 1;
+}
+// TextEffect where there is none yet, from the TextOutline=yes/no that came before it (0.11.2 and earlier).
+inline const char* effectFromOutline(const std::string& outline) { return _stricmp(outline.c_str(), "no") == 0 ? "none" : "outline"; }
 inline const char* lookTextDef(const char* key) {
     for (int i = 0; i < kLookTexts; ++i)
         if (_stricmp(kLookText[i], key) == 0) return kLookTextDef[i];
@@ -100,7 +112,7 @@ struct Preset {
 const char kGtaVPreset[] =
     "LogoShape=round;LogoColor=bw;UnselectedOpacity=35;SelectedOpacity=100;UnselectedSize=100;SelectedSize=110;"
     "RingThickness=75;RingColor=white;TextColor=white;SeekBarColor=ring;Font=game;ShowStation=yes;ShowTitle=yes;"
-    "ShowArtist=yes;StationCase=normal;TitleCase=normal;ArtistCase=caps;ArtistFirst=yes;TextOutline=yes;TextSize=100;"
+    "ShowArtist=yes;StationCase=normal;TitleCase=normal;ArtistCase=caps;ArtistFirst=yes;TextEffect=outline;TextEffectColor=auto;TextSize=100;"
     "TextSpacing=100;TextOpacity=100;WheelSize=100;WheelX=50;WheelY=47;BackgroundDim=40;FadeTime=100;Filter=yes;"
     "FilterStrength=100;";
 const Preset kPreset[] = {

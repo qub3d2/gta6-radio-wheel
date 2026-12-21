@@ -72,6 +72,15 @@ void onRingLogo(uintptr_t) {
     set("RingColor", "logo");
     g_api->notify("Radio Wheel", "Ring Color", "Match the Logo");
 }
+void onEffect(uintptr_t i) {
+    set("TextEffect", kEffects[i]);
+    g_api->notify("Radio Wheel", "Text Effect", kEffectNames[i]);
+}
+void onEffectAuto(uintptr_t) {
+    set("TextEffectColor", "auto");
+    g_api->notify("Radio Wheel", "Effect Color", "Automatic");
+}
+void onEffectColor(uintptr_t i) { setColor("TextEffectColor", "Effect Color", i); }
 void onTextRing(uintptr_t) {
     set("TextColor", "ring");
     g_api->notify("Radio Wheel", "Text Color", "Match the Ring");
@@ -143,7 +152,9 @@ template <class F> void eachLookKey(F fn) {
 void onLoadLook(uintptr_t i) {
     const std::string file = g_looks + g_lookNames[i] + ".ini";
     eachLookKey([&](const char* key, const std::string& def) {
-        const std::string v = i < static_cast<uintptr_t>(kPresets) ? presetValue(kPreset[i], key) : lookGet(file, key);
+        std::string v = i < static_cast<uintptr_t>(kPresets) ? presetValue(kPreset[i], key) : lookGet(file, key);
+        if (v.empty() && i >= static_cast<uintptr_t>(kPresets) && _stricmp(key, "TextEffect") == 0 && !lookGet(file, "TextOutline").empty())
+            v = effectFromOutline(lookGet(file, "TextOutline"));  // saved before there were effects
         set(key, v.empty() ? def : v);
     });
     g_api->notify("Radio Wheel", "Preset", (g_lookNames[i] + ". Use Reload Plugins to refresh these pages.").c_str());
@@ -345,6 +356,15 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);
+    }
+    if (uint32_t effects = api->register_child_submenu(pages[kText], "Text Effect", "What goes around the text: an outline, a drop shadow, a glow"))
+        for (uintptr_t i = 0; i < static_cast<uintptr_t>(kEffectCount); ++i)
+            api->add_action(effects, kEffectNames[i], "Use this text effect", onEffect, i);
+    if (uint32_t colors = api->register_child_submenu(pages[kText], "Effect Color", "The color of the outline, shadow or glow")) {
+        api->add_action(colors, "Automatic", "Black, or white around dark text", onEffectAuto, 0);
+        for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
+            api->add_action(colors, kColors[i], "Use this effect color", onEffectColor, i);
+        api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 5);
     }
     if (uint32_t colors = api->register_child_submenu(pages[kSeek], "Seek Bar Color", "The color of the seek bars")) {
         api->add_action(colors, "Match the Ring", "The color the station's ring has", onSeekRing, 0);

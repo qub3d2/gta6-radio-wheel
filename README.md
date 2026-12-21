@@ -175,7 +175,7 @@ To go back to the original settings, choose **Reset to Defaults** at the bottom 
 
 ### Custom colors
 
-Ring Color, Text Color and Seek Bar Color each take a color of your own. In Kerosene, type its hex code (six digits, like `FF5FA8`) into the **Custom** row under the color; the list then shows *Custom*, and picking *Custom* later brings that color back. In Menyoo, or by hand, write the code into `RadioWheel.ini`: `RingColor=FF5FA8`.
+Ring Color, Text Color, Effect Color and Seek Bar Color each take a color of your own. In Kerosene, type its hex code (six digits, like `FF5FA8`) into the **Custom** row under the color; the list then shows *Custom*, and picking *Custom* later brings that color back. In Menyoo, or by hand, write the code into `RadioWheel.ini`: `RingColor=FF5FA8`.
 
 ### Stations
 
@@ -229,7 +229,8 @@ Vice City FM=FF5FA8
 | `TitleCase` | `normal` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
 | `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
 | `ArtistFirst` | `yes` | `yes`, `no` | Artist above the title, as in GTA V |
-| `TextOutline` | `yes` | `yes`, `no` | The black outline around the text |
+| `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. Replaces `TextOutline`, which is read once to set this |
+| `TextEffectColor` | `auto` | Same as `RingColor`, without `logo`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text |
 | `TextSize` | 90 | 50 to 200 | Size of the text |
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
 | `TextOpacity` | 75 | 0 to 100 | How solid the text is |

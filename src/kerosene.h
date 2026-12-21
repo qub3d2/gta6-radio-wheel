@@ -14,7 +14,7 @@ const char kVersion[] = "0.11.2";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and presets pages are to be listed again
 
@@ -31,6 +31,7 @@ struct ColorRow {
 ColorRow colorRow[] = {
     {"RingColor", "Ring Color", "The color of the ring. Match the Logo: the main color of the selected station's logo.", "logo", "Match the Logo", kRing},
     {"TextColor", "Text Color", "The color of all the text. Match the Ring: the color the selected station's ring has.", "ring", "Match the Ring", kText},
+    {"TextEffectColor", "Effect Color", "The color of the outline, shadow or glow. Automatic: black, or white around dark text.", "auto", "Automatic", kText},
     {"SeekBarColor", "Seek Bar Color", "The color of the seek bars. Match the Ring: the color the station's ring has.", "ring", "Match the Ring", kSeek},
 };
 const char* const kKeys[] = {"Z", "X", "B", "N", "J", "K", "L", "CapsLock"};
@@ -119,6 +120,7 @@ void refresh() {
     for (int i = 0; i < kNumbers; ++i) api->item_set_int(ctx, numberRow[i], numberNow(i));
     for (ColorRow& r : colorRow) colorShow(r);
     api->item_set_list(ctx, fontRow, fontNow());
+    api->item_set_list(ctx, effectRow, effectIndex(get("TextEffect", "outline")));
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
     api->item_set_float(ctx, mouseRow, mouseNow());
@@ -152,6 +154,7 @@ void KEROSENE_CALL onHex(void* user, const char* text) {
     set(r.key, code);
     colorShow(r);
 }
+void KEROSENE_CALL onEffect(void*, int32_t i) { set("TextEffect", kEffects[i >= 0 && i < kEffectCount ? i : 1]); }
 void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
@@ -198,7 +201,11 @@ void KEROSENE_CALL onLoadLookJob(void* user) {
     eachLookKey([&](const char* key, const std::string& def) {
         char b[64] = "";
         if (i >= kPresets) GetPrivateProfileStringA("Look", key, "", b, sizeof b, file.c_str());
-        const std::string v = i < kPresets ? presetValue(kPreset[i], key) : std::string(b);
+        std::string v = i < kPresets ? presetValue(kPreset[i], key) : std::string(b);
+        if (v.empty() && i >= kPresets && _stricmp(key, "TextEffect") == 0) {  // saved before there were effects
+            GetPrivateProfileStringA("Look", "TextOutline", "", b, sizeof b, file.c_str());
+            if (*b) v = effectFromOutline(b);
+        }
         set(key, v.empty() ? def : v);
     });
     refresh();
@@ -371,6 +378,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
             r.hex = a->add_text_input(c, pages[r.page], (std::string("Custom ") + r.label).c_str(), "A color of your own, as a hex code: six digits, like FF5FA8.",
                                       "Hex color code, like FF5FA8", ("#" + colorCustom(r)).c_str(), onHex, reinterpret_cast<void*>(i));
     }
+    effectRow = a->add_list(c, pages[kText], "Text Effect", "What goes around the text, so it reads on any background: an outline, a drop shadow, a glow.",
+                            kEffectNames, kEffectCount, effectIndex(get("TextEffect", "outline")), onEffect, nullptr);
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);

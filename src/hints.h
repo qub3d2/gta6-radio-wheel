@@ -111,16 +111,17 @@ inline void roundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float
 
 // The line `em` pixels high, shrunk to `room` pixels wide if it is longer. `dir` gets text\.
 inline TextImage renderHint(const std::string& dir, const WheelFont& font, const std::string& utf8, int em, int room, uint32_t rgb,
-                            bool outline) {
+                            const TextFx& fx) {
+    const bool outline = (fx.bits & kFxOutline) != 0;
     using namespace Gdiplus;
     TextImage r;
     std::vector<hint::Part> parts = hint::parse(utf8);
     if (parts.empty() || em < 6) return r;
     uint64_t hash = 14695981039346656037ull;
     for (unsigned char c : utf8) hash = (hash ^ c) * 1099511628211ull;
-    char name[96];
+    char name[160];
     snprintf(name, sizeof name, "text\\hint2_%016llx_%d_%d_%06X%s%s.png", static_cast<unsigned long long>(hash), em, room, rgb,
-             outline ? "" : "n", font.tag.c_str());
+             fx.tag(rgb).c_str(), font.tag.c_str());
     if (pngSize(dir + name, &r.w, &r.h)) {
         r.path = dir + name;
         return r;
@@ -194,7 +195,7 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                 lay(capital, L"H", size, &cap);
                 down = line / 2 - (cap.Y + cap.Height / 2);
             }
-            const int pad = static_cast<int>(std::ceil(size * 0.1f)) + 1;
+            const int pad = fx.pad(size, 0.1f);
             r.w = static_cast<int>(std::ceil(total)) + 2 * pad;
             r.h = static_cast<int>(std::ceil(line)) + 2 * pad;
             if (total > 0 && r.w < 8192) {
@@ -206,7 +207,7 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                 const BYTE edgeTone = darkText ? 255 : 0;  // white around dark text
                 const Color fg(255, static_cast<BYTE>(rgb >> 16), static_cast<BYTE>(rgb >> 8), static_cast<BYTE>(rgb));
                 const Color edge(255, edgeTone, edgeTone, edgeTone);
-                Pen pen(edge, size * 0.11f);
+                Pen pen(Color(255, static_cast<BYTE>(fx.rgb >> 16), static_cast<BYTE>(fx.rgb >> 8), static_cast<BYTE>(fx.rgb)), size * 0.11f);
                 pen.SetLineJoin(LineJoinRound);
                 SolidBrush fill(fg), back(edge);
                 const float top = pad + (line - H) / 2, mid = pad + line / 2;
@@ -350,6 +351,7 @@ inline TextImage renderHint(const std::string& dir, const WheelFont& font, const
                     if (i + 1 < parts.size() && (p.kind || parts[i + 1].kind)) x += size * 0.2f;
                 }
                 g.Flush();
+                textShade(bmp, fx, size);
                 static const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
                 CreateDirectoryA((dir + "text").c_str(), nullptr);
                 const std::string part = dir + name + ".part";

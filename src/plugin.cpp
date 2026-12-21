@@ -284,6 +284,8 @@ void loadSettings() {
         if (iniGet("RadioWheel", w.key, "").empty()) iniSet("RadioWheel", w.key, w.def ? w.on : w.off);
     for (const Number& v : kNumber)
         if (iniGet("RadioWheel", v.key, "").empty()) iniSet("RadioWheel", v.key, std::to_string(v.def).c_str());
+    if (iniGet("RadioWheel", "TextEffect", "").empty() && !iniGet("RadioWheel", "TextOutline", "").empty())
+        iniSet("RadioWheel", "TextEffect", effectFromOutline(iniGet("RadioWheel", "TextOutline", "")));
     for (int i = 0; i < kLookTexts; ++i)
         if (iniGet("RadioWheel", kLookText[i], "").empty()) iniSet("RadioWheel", kLookText[i], kLookTextDef[i]);
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
@@ -778,6 +780,9 @@ float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLe
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF, g_seekRgb = 0xFFFFFF;  // RingColor, TextColor, SeekBarColor
 bool g_ringLogo = false;  // RingColor=logo
 bool g_seekRing = true;   // SeekBarColor=ring
+TextFx g_fx;               // TextEffect and TextEffectColor, as the wheel is drawn
+bool g_fxAuto = true;      // TextEffectColor=auto: black, or white around dark text
+uint32_t g_fxRgb = 0;      // TextEffectColor otherwise
 bool g_textRing = false;  // TextColor=ring: g_textRgb is the selected station's ring colour, set as the wheel is drawn
 WheelFont g_font;  // Font
 bool g_slowed = false;  // the game runs at GameSpeed, not 1
@@ -1323,6 +1328,9 @@ void loadLook() {
     g_ringRgb = g_ringLogo ? 0x2B70C2 : iniColor("RingColor", "blue", 0x2B70C2);
     g_textRing = _stricmp(iniGet("RadioWheel", "TextColor", "white").c_str(), "ring") == 0;
     g_textRgb = g_textRing ? 0xFFFFFF : iniColor("TextColor", "white", 0xFFFFFF);
+    g_fx.bits = kEffectBits[effectIndex(iniGet("RadioWheel", "TextEffect", "outline"))];
+    g_fxAuto = _stricmp(iniGet("RadioWheel", "TextEffectColor", "auto").c_str(), "auto") == 0;
+    g_fxRgb = g_fxAuto ? 0 : iniColor("TextEffectColor", "black", 0);
     g_seekRing = _stricmp(iniGet("RadioWheel", "SeekBarColor", "ring").c_str(), "ring") == 0;
     g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
     {
@@ -1417,15 +1425,17 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     if (!w || !GetClientRect(w, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
     const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
     const int em = static_cast<int>(size * H + 0.5f), most = static_cast<int>(room * H);
+    const bool dark = (g_textRgb >> 16 & 255) + (g_textRgb >> 8 & 255) + (g_textRgb & 255) < 200;
+    g_fx.rgb = g_fxAuto ? (dark ? 0xFFFFFF : 0) : g_fxRgb;
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
-                            (g_on[kTextOutline] ? "" : "n") + g_font.tag + "/" + t;
+                            g_fx.tag(g_textRgb) + g_font.tag + "/" + t;
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         const std::string dir = g_dir + "RadioWheel\\";
         const auto render = t.find('{') == std::string::npos ? renderText : renderHint;  // with icons in it (hints.h)
-        l.image = render(dir, g_font, t, em, most, g_textRgb, g_on[kTextOutline]);
+        l.image = render(dir, g_font, t, em, most, g_textRgb, g_fx);
         if (l.image.path.empty() && !g_font.tag.empty())  // a character the chosen font doesn't have
-            l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, g_on[kTextOutline]);
+            l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, g_fx);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
         l.tried = GetTickCount64();
     }
@@ -1439,11 +1449,10 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     const float wide = getTextWidth(plain.c_str(), size) * W / H;
     if (wide > room) size *= (std::max)(room / wide, 0.5f);
     y -= size * 0.67f;
-    const bool dark = (g_textRgb >> 16 & 255) + (g_textRgb >> 8 & 255) + (g_textRgb & 255) < 200;
     const float o = 0.0013f;
-    for (int k = 0; k < 4 && g_on[kTextOutline]; ++k)
+    for (int k = 0; k < 4 && g_fx.bits; ++k)
         drawText(plain.c_str(), x + (k & 1 ? o : -o) * H / W, y + (k & 2 ? o : -o), size,
-                 (dark ? 0xFFFFFF00 : 0) | static_cast<uint32_t>(0xB0 * opacity), align + 1);
+                 g_fx.rgb << 8 | static_cast<uint32_t>(0xB0 * opacity), align + 1);
     drawText(plain.c_str(), x, y, size, g_textRgb << 8 | static_cast<uint32_t>(255 * opacity), align + 1);
 }
 
