@@ -13,14 +13,18 @@ const uint32_t kPlayRva = 0x1D28D60;   // (the menus' audio object, name, set, a
 const uint32_t kMenusRva = 0xAB43450;  // the menus' audio object
 const float kOwnVolume = -100.0f;      // what the game passes for "the sound's own volume"
 // The radio menu's set and its sounds (recorded in game). A menu of the game plays 0xE5B65C75 of its set on opening
-// and 0x6D86E990 on closing (the game's code at rva 0x43DE110). Three more come as the highlight moves: which of the
-// two taps goes with which direction, and what the third is for, isn't known: the wheel uses the third on a page change.
+// and 0x6D86E990 on closing (the game's code at rva 0x43DE110). Two taps come as the highlight moves: which of the
+// two goes with which direction isn't known. The wheel plays the last one as it turns the radio on or off.
 const uint32_t kRadioSet = 0xB9BA4C60;
 const uint32_t kOpen = 0xE5B65C75;
 const uint32_t kClose = 0x6D86E990;
 const uint32_t kNext = 0x4C3FE1E7;
 const uint32_t kPrevious = 0x4D99BF9C;
-const uint32_t kOther = 0xC7627989;
+const uint32_t kPower = 0xC7627989;
+// Switching the game's menu from Radio to On Demand plays the first, switching back the second. The wheel plays them
+// going to a later page and to an earlier one.
+const uint32_t kPageOn = 0xABA68430;
+const uint32_t kPageBack = 0xDCC558BB;
 
 int g_ok = -1;  // -1: not looked at yet
 

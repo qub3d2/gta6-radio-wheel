@@ -2357,17 +2357,22 @@ void scriptMain() {
                 const int show = slots[sel].show, ep = show >= 0 ? g_podPick[show] : -1;
                 current = heardStation();  // the play button may have changed it
                 // off: back on; else to the station before this one
+                // tunes, with the game's sound for it when that turns the radio on or off (menusound.h)
+                auto tune = [&](int target) {
+                    if (g_on[kSounds] && (target == kOff) != (current == kOff)) menusound::play(menusound::kPower, menusound::kRadioSet);
+                    tuneTo(target);
+                };
                 const int before = current == kOff || current != g_lastHeard ? g_lastHeard : g_heardBefore;
                 if (power) {
                     power = false;
                     if (current != kOff) {
-                        tuneTo(kOff);
+                        tune(kOff);
                     } else {
                         const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
                         int last = stationIndex();  // kept while the radio is off
                         if (last < 0 || last >= count) last = g_lastHeard;
                         if (last < 0 || last >= count) last = 0;
-                        tuneTo(last);
+                        tune(last);
                     }
                 } else if (previewed) {
                     // shown for its looks only: the station stays
@@ -2375,16 +2380,16 @@ void scriptMain() {
                     if (before != kOff && before != current) {
                         const int loaded = before == podStation() ? podNow().ep : -1;
                         if (loaded >= 0) podLoad(loaded);  // at its place
-                        tuneTo(before);
+                        tune(before);
                     }
                 } else if (!want && ep >= 0) {
                     const PodNow p = podNow();
                     if (touched != ep && !(p.playing && p.ep == ep)) {
                         podLoad(ep);
-                        if (current != podStation()) tuneTo(podStation());
+                        if (current != podStation()) tune(podStation());
                     }
                 } else if (!want && slots[sel].station != current && !(dropped && slots[sel].id == dropped)) {
-                    tuneTo(slots[sel].station);
+                    tune(slots[sel].station);
                 }
                 pods = false;
             }
@@ -2404,7 +2409,7 @@ void scriptMain() {
             static int lastSel = -1, lastPage = -1;
             if (open && wasOpen && g_on[kSounds] && !slots.empty()) {
                 const int n = static_cast<int>(slots.size());
-                if (pageNow != lastPage) menusound::play(menusound::kOther, menusound::kRadioSet);
+                if (pageNow != lastPage) menusound::play(pageNow > lastPage ? menusound::kPageOn : menusound::kPageBack, menusound::kRadioSet);
                 else if (sel != lastSel && lastSel >= 0)
                     menusound::play(((sel - lastSel) % n + n) % n <= n / 2 ? menusound::kNext : menusound::kPrevious, menusound::kRadioSet);
             }
