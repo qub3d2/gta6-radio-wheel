@@ -197,7 +197,6 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
 | `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
-| `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
 | `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
@@ -221,7 +220,6 @@ Vice City FM=FF5FA8
 |---|---|---|---|
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor`, without `logo` | Color of all the text |
-| `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation` | The controller buttons drawn in the controls. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
@@ -241,6 +239,15 @@ Vice City FM=FF5FA8
 Set `Font` to the name of a font installed in Windows, like `Font=Impact`. To use your own, put its `.ttf` file in `mods\RadioWheel\fonts` and set `Font` to the file's name. In Menyoo, choose one under **Text > Font**. Files you add while the game runs show up there after Reload Plugins.
 
 Only TrueType fonts work, so most `.otf` files don't. Characters that a font doesn't have are drawn in the game's font.
+
+### Seek bar
+
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
+| `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
+| `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
+| `SeekBarScale` | `yes` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |
 
 ### Wheel and controls
 

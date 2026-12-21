@@ -297,6 +297,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos"},
                                            {"Ring", "The ring around the selected station"},
                                            {"Text", "The station, song and artist in the middle"},
+                                           {"Seek Bar", "The seek bars: on or off, color and size"},
                                            {"Wheel", "Size, position, background, slow motion, key and mouse"}};
     uint32_t pages[kPages];
     for (int p = 0; p < kPages; ++p)
@@ -340,7 +341,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);
     }
-    if (uint32_t colors = api->register_child_submenu(pages[kText], "Seek Bar Color", "The color of the seek bars")) {
+    if (uint32_t colors = api->register_child_submenu(pages[kSeek], "Seek Bar Color", "The color of the seek bars")) {
         api->add_action(colors, "Match the Ring", "The color the station's ring has", onSeekRing, 0);
         for (uintptr_t i = 0; i < sizeof kColors / sizeof *kColors; ++i)
             api->add_action(colors, kColors[i], "Use this seek bar color", onSeekColor, i);

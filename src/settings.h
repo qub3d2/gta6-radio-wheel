@@ -2,12 +2,12 @@
 #pragma once
 #include <string>
 
-enum Page { kLogos, kRing, kText, kWheel, kPages };
+enum Page { kLogos, kRing, kText, kSeek, kWheel, kPages };
 
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kNumbers
 };
 struct Number {
     const char* key;
@@ -32,13 +32,14 @@ const Number kNumber[kNumbers] = {
     {"GameSpeed", kWheel, "Game Speed", "Slow motion while the wheel is open, in percent. 100: off", 100, 10, 100, 10},
     {"FilterStrength", kWheel, "Filter Strength", "How strong the screen filter is, in percent", 90, 10, 100, 10},
     {"SkipLength", kWheel, "Podcast Skip", "How far one skip goes back or forward, in seconds", 15, 5, 60, 5},
+    {"SeekBarSize", kSeek, "Seek Bar Size", "Size of the seek bars and their times, in percent", 100, 50, 200, 5},
 };
 
 // Choices of two words, the first one the default.
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kTextOutline, kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSwitches
+    kSeekBar, kSeekScale, kSwitches
 };
 struct Switch {
     const char* key;
@@ -68,7 +69,8 @@ const Switch kSwitch[kSwitches] = {
     {"ShowStars", kLogos, "yes", "no", true, "Show Stars", "A star on your favorite stations"},
     {"EditStations", kWheel, "yes", "no", true, "Edit on the Wheel", "Left click: favorite. Hold right click and move: reorder. Controller: Y and X"},
     {"OpenFavorites", kWheel, "yes", "no", false, "Open on Favorites", "Show your favorites first. Scroll down for all stations"},
-    {"ShowSeekBar", kText, "yes", "no", true, "Show Seek Bars", "The bar with the time into the song and its length, under the song and on the podcast page"},
+    {"ShowSeekBar", kSeek, "yes", "no", true, "Show Seek Bars", "The bar with the time into the song and its length, under the song and on the podcast page"},
+    {"SeekBarScale", kSeek, "yes", "no", true, "Scale with Text Size", "On: the seek bars grow and shrink with Text Size too. Off: only Seek Bar Size counts."},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.

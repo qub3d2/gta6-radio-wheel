@@ -1465,10 +1465,15 @@ void clockText(float seconds, float x, float y, float size, float opacity, int a
     }
 }
 
+// How large the seek bars are, 1 being their size at 100 %: Seek Bar Size, times Text Size with SeekBarScale on.
+float seekScale() { return g_num[kSeekSize] * (g_on[kSeekScale] ? g_num[kTextSize] : 1.0f); }
+// The room a seek bar takes among the lines of text.
+float seekRoom() { return 0.037f * seekScale() * g_num[kTextSpacing] * 1.15f; }
+
 // A seek bar centred on (cx, y) with the time on either side.
-void seekBar(float cx, float y, float room, float size, float at, float len, uint32_t rgb, bool playing, float opacity) {
-    const float aspect = windowAspect();
-    const float w = room * 0.52f, h = 0.011f * g_num[kTextSize], line = 0.002f, x = cx - w / 2 / aspect;
+void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, bool playing, float opacity) {
+    const float aspect = windowAspect(), size = 0.032f * seekScale();
+    const float w = (std::min)(room * 0.52f * g_num[kSeekSize], room * 0.9f), h = 0.011f * seekScale(), line = 0.002f, x = cx - w / 2 / aspect;
     auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * a * opacity); };
     // In whole steps of about a pixel: a bar a hair longer each frame had ViceHook repaint its overlay every frame.
     const float steps = (std::max)(std::round(w * 2160), 1.0f);
@@ -1531,14 +1536,14 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     hints.clear();
     if (g_podMem[ep].done) hints.push_back("Finished");
     const bool seek = len > 0 && g_on[kSeekBar];
-    const float bar = seek ? step * 1.15f : 0, hint = fine * 1.25f;
+    const float bar = seek ? seekRoom() : 0, hint = fine * 1.25f;
     float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
     for (auto& t : lines) {
         wheelText(t, cx, y, size, room, opacity);
         y += step;
     }
     if (seek) {
-        seekBar(cx, y, room, size, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, opacity);
+        seekBar(cx, y + (bar - step * 1.15f) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, opacity);
         y += bar;
     }
     y += (hint - step) / 2;
@@ -1712,13 +1717,13 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         // up to six hours: should a mix's songs not be found, the bar is for the whole mix (Worldwide FM: two hours)
         if (!(len > 1 && len < 21600 && at >= 0)) len = 0;
     }
-    const float bar = len > 0 ? step * 1.15f : 0;
+    const float bar = len > 0 ? seekRoom() : 0;
     float y = cy - (step * static_cast<float>(lines.size()) + bar) / 2 + step / 2;
     for (auto& t : lines) {
         wheelText(t, cx, y, 0.032f * g_num[kTextSize], room, shown * g_num[kTextOpacity]);
         y += step;
     }
-    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, 0.032f * g_num[kTextSize], at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kTextOpacity]);
+    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kTextOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.
