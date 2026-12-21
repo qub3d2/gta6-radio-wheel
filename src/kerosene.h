@@ -14,7 +14,7 @@ const char kVersion[] = "0.11.2";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, seekEffectRow, seekShapeRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and presets pages are to be listed again
 
@@ -121,6 +121,8 @@ void refresh() {
     for (ColorRow& r : colorRow) colorShow(r);
     api->item_set_list(ctx, fontRow, fontNow());
     api->item_set_list(ctx, effectRow, effectIndex(get("TextEffect", "outline")));
+    api->item_set_list(ctx, seekEffectRow, effectIndex(get("SeekBarEffect", "outline")));
+    api->item_set_list(ctx, seekShapeRow, shapeIndex(get("SeekBarShape", "rectangle")));
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
     api->item_set_float(ctx, mouseRow, mouseNow());
@@ -155,6 +157,8 @@ void KEROSENE_CALL onHex(void* user, const char* text) {
     colorShow(r);
 }
 void KEROSENE_CALL onEffect(void*, int32_t i) { set("TextEffect", kEffects[i >= 0 && i < kEffectCount ? i : 1]); }
+void KEROSENE_CALL onSeekEffect(void*, int32_t i) { set("SeekBarEffect", kEffects[i >= 0 && i < kEffectCount ? i : 1]); }
+void KEROSENE_CALL onSeekShape(void*, int32_t i) { set("SeekBarShape", kShapes[i >= 0 && i < kShapeCount ? i : 0]); }
 void KEROSENE_CALL onFont(void*, int32_t i) {
     if (i >= 0 && i < static_cast<int>(fonts.size())) set("Font", fonts[i]);
 }
@@ -387,6 +391,10 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     }
     effectRow = a->add_list(c, pages[kText], "Text Effect", "What goes around the text, so it reads on any background: an outline, a drop shadow, a glow.",
                             kEffectNames, kEffectCount, effectIndex(get("TextEffect", "outline")), onEffect, nullptr);
+    seekShapeRow = a->add_list(c, pages[kSeek], "Seek Bar Shape", "The seek bars' ends: square, with rounded corners, or fully round.",
+                               kShapeNames, kShapeCount, shapeIndex(get("SeekBarShape", "rectangle")), onSeekShape, nullptr);
+    seekEffectRow = a->add_list(c, pages[kSeek], "Seek Bar Effect", "What goes around the seek bars, so they read on any background: an outline, a drop shadow, a glow.",
+                                kEffectNames, kEffectCount, effectIndex(get("SeekBarEffect", "outline")), onSeekEffect, nullptr);
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);
@@ -396,7 +404,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
     fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
     alignRow = a->add_list(c, pages[kControls], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
-    padStyleRow = a->add_list(c, pages[kControls], "Controller Buttons", "The buttons shown in the controls: Xbox, PlayStation, or keys and mouse buttons even on a controller. Auto goes by the controller in use.", kPadStyles, kPadStyleCount, padStyleIndex(get("PadStyle", "auto")), onPadStyle, nullptr);
+    padStyleRow = a->add_list(c, pages[kControls], "Controller Buttons", "The buttons shown in the controls. Xbox, PlayStation: always those buttons. Mouse and Keyboard: always keys and mouse buttons. Auto goes by what you opened the wheel with.", kPadStyles, kPadStyleCount, padStyleIndex(get("PadStyle", "auto")), onPadStyle, nullptr);
     if (!hookIniPath().empty()) a->add_toggle(c, pages[kWheel], kInFrameLabel, kInFrameAbout, hookInFrame(hookIniPath()) == 1, onInFrame, nullptr);
     mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
     keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);

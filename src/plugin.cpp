@@ -28,6 +28,7 @@
 #include "hints.h"
 #include "ondemand.h"
 #include "ring.h"
+#include "seekbar.h"
 #include "settings.h"
 #include "stations.h"
 #include "radiolink.h"
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -96,6 +98,9 @@ bool sonyPadHere() {  // a DualSense or DualShock among the HID devices
     }
     return false;
 }
+// Whether the controls show the controller's buttons. PadStyle xbox and playstation: always. keyboard: never.
+// auto: while the wheel was opened with the controller.
+bool padPrompts(bool padInUse) { return g_padStyle == 1 || g_padStyle == 2 || (g_padStyle == 0 && padInUse); }
 void padStyleTick() {
     static ULONGLONG next = 0;
     const ULONGLONG now = GetTickCount64();
@@ -795,6 +800,7 @@ float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLe
 uint32_t g_ringRgb = 0x2B70C2, g_textRgb = 0xFFFFFF, g_seekRgb = 0xFFFFFF;  // RingColor, TextColor, SeekBarColor
 bool g_ringLogo = false;  // RingColor=logo
 bool g_seekRing = true;   // SeekBarColor=ring
+int g_barShape = 0, g_barFx = 1;  // SeekBarShape (0 rectangle, 1 rounded, 2 round) and SeekBarEffect's bits
 TextFx g_fx;               // TextEffect and TextEffectColor, as the wheel is drawn
 bool g_fxAuto = true;      // TextEffectColor=auto: black, or white around dark text
 uint32_t g_fxRgb = 0;      // TextEffectColor otherwise
@@ -1345,6 +1351,8 @@ void loadLook() {
     g_textRgb = g_textRing ? 0xFFFFFF : iniColor("TextColor", "white", 0xFFFFFF);
     g_fx.bits = kEffectBits[effectIndex(iniGet("RadioWheel", "TextEffect", "outline"))];
     g_fxAuto = _stricmp(iniGet("RadioWheel", "TextEffectColor", "auto").c_str(), "auto") == 0;
+    g_barFx = kEffectBits[effectIndex(iniGet("RadioWheel", "SeekBarEffect", "outline"))];
+    g_barShape = shapeIndex(iniGet("RadioWheel", "SeekBarShape", "rectangle"));
     g_fxRgb = g_fxAuto ? 0 : iniColor("TextEffectColor", "black", 0);
     g_seekRing = _stricmp(iniGet("RadioWheel", "SeekBarColor", "ring").c_str(), "ring") == 0;
     g_seekRgb = g_seekRing ? 0xFFFFFF : iniColor("SeekBarColor", "white", 0xFFFFFF);
@@ -1499,20 +1507,75 @@ float seekScale() { return g_num[kSeekSize] * (g_on[kSeekScale] ? g_num[kTextSiz
 // The room a seek bar takes among the lines of text.
 float seekRoom() { return 0.037f * seekScale() * g_num[kTextSpacing] * 1.15f; }
 
+// A picture of the seek bar (seekbar.h), made once and kept as a file beside the rings. -1: it can't be made.
+int barTexture(const std::string& name, const std::function<bool(const std::string&)>& write) {
+    static std::map<std::string, int> made;
+    const auto known = made.find(name);
+    if (known != made.end()) return known->second;
+    const std::string path = g_dir + "RadioWheel\\" + name;
+    const bool there = GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES || write(path);
+    return made[name] = there ? createTexture(path.c_str()) : -1;
+}
+
 // A seek bar centred on (cx, y) with the time on either side.
 void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, bool playing, float opacity) {
     const float aspect = windowAspect(), size = 0.032f * seekScale();
-    const float w = (std::min)(room * 0.52f * g_num[kSeekSize], room * 0.9f), h = 0.011f * seekScale(), line = 0.002f, x = cx - w / 2 / aspect;
+    const float w = (std::min)(room * 0.52f * g_num[kSeekSize], room * 0.9f) * g_num[kSeekLength], h = 0.011f * seekScale(), line = 0.002f, x = cx - w / 2 / aspect;
     auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * a * opacity); };
     // In whole steps of about a pixel: a bar a hair longer each frame had ViceHook repaint its overlay every frame.
     const float steps = (std::max)(std::round(w * 2160), 1.0f);
     const float done = std::floor((std::min)((std::max)(at / len, 0.0f), 1.0f) * steps) / steps;
-    drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
-    drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
-    if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
+    bool drawn = false;
+    if (g_barShape != 0 || (g_barFx & ~1)) {  // a shape or an effect that takes pictures, on whole pixels
+        RECT c{};
+        HWND win = GetForegroundWindow();
+        if (!win || !GetClientRect(win, &c) || c.bottom < 400) c = {0, 0, 1920, 1080};
+        const float W = static_cast<float>(c.right), H = static_cast<float>(c.bottom);
+        const int wp = (std::max)(static_cast<int>(w * H + 0.5f), 8), hp = (std::max)(static_cast<int>(h * H + 0.5f), 4);
+        const float linePx = (std::max)(line * H, 1.0f);
+        const int m = barMargin(g_barFx, linePx), cap = barCapWidth(g_barShape, hp);
+        const float x0 = std::round(cx * W - wp / 2.0f), y0 = std::round(y * H - hp / 2.0f);
+        char name[96];
+        snprintf(name, sizeof name, "bar1_%dx%d_%d_%d_%d.png", wp, hp, g_barShape, g_barFx, static_cast<int>(linePx * 10 + 0.5f));
+        const int shape = g_barShape, fx = g_barFx;
+        const int back = barTexture(name, [=](const std::string& p) { return writeBarBack(p, wp, hp, shape, fx, linePx); });
+        int ends[2] = {-1, -1};
+        for (int i = 0; i < 2 && cap > 0; ++i) {
+            snprintf(name, sizeof name, "bar1_%s_%d_%d_%06X.png", i ? "right" : "left", hp, g_barShape, rgb);
+            ends[i] = barTexture(name, [=](const std::string& p) { return writeBarCap(p, hp, shape, rgb, i == 1); });
+        }
+        if (back >= 0 && (cap == 0 || (ends[0] >= 0 && ends[1] >= 0))) {
+            drawImage(back, (x0 - m) / W, (y0 - m) / H, (wp + 2 * m) / W, (hp + 2 * m) / H, opacity);
+            const float fill = std::floor(done * wp + 0.001f), strength = (playing ? 1.0f : 0.6f) * opacity;
+            if (fill > 0) {  // the filled part has the bar's shape at both of its ends; shorter than two ends, they are squeezed
+                const float end = (std::min)(static_cast<float>(cap), fill / 2);
+                if (cap > 0) drawImage(ends[0], x0 / W, y0 / H, end / W, hp / H, strength);
+                if (fill - 2 * end > 0) drawRect((x0 + end) / W, y0 / H, (fill - 2 * end) / W, hp / H, tone(rgb, playing ? 1.0f : 0.6f));
+                if (cap > 0) drawImage(ends[1], (x0 + fill - end) / W, y0 / H, end / W, hp / H, strength);
+            }
+            drawn = true;
+        }
+    }
+    if (!drawn) {  // a rectangle, with an outline or nothing around it; also where the pictures can't be made
+        if (g_barFx & 1) drawRect(x - line / aspect, y - h / 2 - line, (w + 2 * line) / aspect, h + 2 * line, tone(0x000000, 0.75f));
+        drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
+        if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
+    }
     const float side = (w / 2 + size * 0.4f) / aspect;  // from the bar outwards, so "1:02:03" keeps the same gap
     clockText(at, cx - side, y, size * 0.85f * g_num[kSeekText], opacity, -1);
     clockText(len, cx + side, y, size * 0.85f * g_num[kSeekText], opacity, 1);
+}
+
+// A line of the text in the middle. size: its own size beside Text Size (Station Name Size and the like), 1 at 100 %.
+struct MidLine {
+    std::string text;
+    float size;
+};
+// How high the lines are together. step: a line's height at 100 %.
+float midHeight(const std::vector<MidLine>& lines, float step) {
+    float all = 0;
+    for (const MidLine& l : lines) all += step * l.size;
+    return all;
 }
 
 // The middle of the wheel on the On Demand page: show, episode, seek bar, buttons.
@@ -1533,16 +1596,18 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     const float size = 0.032f * g_num[kTextSize], step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing];
     const float fine = size * 0.66f, opacity = shown * g_num[kTextOpacity];
 
-    std::vector<std::string> lines, hints;
-    if (g_on[kShowStation]) lines.push_back(g_on[kStationCaps] ? upper(s.label.c_str()) : s.label);
+    std::vector<MidLine> lines;
+    std::vector<std::string> hints;
+    if (g_on[kShowStation]) lines.push_back({g_on[kStationCaps] ? upper(s.label.c_str()) : s.label, g_num[kStationSize]});
     if (kEpisode[ep].number == kAlbum) {  // the song the album is at, once the game has it loaded
         const Song none;
         const Song& song = p.ep == ep ? songOn(podStation()) : none;
         for (bool artist : {g_on[kArtistFirst], !g_on[kArtistFirst]}) {
             const std::string& t = artist ? song.artist : song.title;
-            if (!t.empty() && g_on[artist ? kShowArtist : kShowTitle]) lines.push_back(g_on[artist ? kArtistCaps : kTitleCaps] ? upper(t.c_str()) : t);
+            if (!t.empty() && g_on[artist ? kShowArtist : kShowTitle])
+                lines.push_back({g_on[artist ? kArtistCaps : kTitleCaps] ? upper(t.c_str()) : t, g_num[artist ? kArtistSize : kTitleSize]});
         }
-    } else if (g_on[kShowTitle]) lines.push_back(g_on[kTitleCaps] ? upper(title.c_str()) : title);
+    } else if (g_on[kShowTitle]) lines.push_back({g_on[kTitleCaps] ? upper(title.c_str()) : title, g_num[kTitleSize]});
     if (g_on[kHints]) {
         if (all.size() > 1) {
             size_t n = 0;
@@ -1566,16 +1631,17 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
     if (g_podMem[ep].done) hints.push_back("Finished");
     const bool seek = len > 0 && g_on[kSeekBar];
     const float bar = seek ? seekRoom() : 0, hint = fine * 1.25f;
-    float y = cy - (step * static_cast<float>(lines.size()) + bar + hint * static_cast<float>(hints.size())) / 2 + step / 2;
-    for (auto& t : lines) {
-        wheelText(t, cx, y, size, room, opacity);
-        y += step;
+    // y: the top of what comes next
+    float y = cy - (midHeight(lines, step) + bar + hint * static_cast<float>(hints.size())) / 2;
+    for (auto& l : lines) {
+        wheelText(l.text, cx, y + step * l.size / 2, size * l.size, room, opacity);
+        y += step * l.size;
     }
     if (seek) {
-        seekBar(cx, y + (bar - step * 1.15f) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, shown * g_num[kSeekOpacity]);
+        seekBar(cx, y + bar / 2 - step * 0.075f, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, playing, shown * g_num[kSeekOpacity]);
         y += bar;
     }
-    y += (hint - step) / 2;
+    y += hint / 2;
     for (auto& t : hints) {
         wheelText(t, cx, y, fine, room, opacity * 0.85f);
         y += hint;
@@ -1620,18 +1686,13 @@ std::vector<std::string> customKeysNow(bool pad) {
         return v;
     };
     const char* const p = pad ? "pad_" : "key_";
-    auto pair = [&](const char* a, const char* b, const char* what, std::vector<std::string>& out) {
-        const std::string x = get((std::string(p) + a).c_str()), y = get((std::string(p) + b).c_str());
-        if (x.empty() && y.empty()) return;
-        const std::string a2 = comboIcons(pad, x), b2 = comboIcons(pad, y);
-        out.push_back((x.empty() ? b2 : y.empty() ? a2 : a2 + " / " + b2) + ": " + what);
-    };
     std::vector<std::string> parts;
-    pair("prev_track", "next_track", "Song", parts);
-    if (const std::string k = get((std::string(p) + "pause").c_str()); !k.empty()) parts.push_back(comboIcons(pad, k) + ": Pause");
-    pair("prev_source", "next_source", "Source", parts);
-    pair("vol_down", "vol_up", "Volume", parts);
-    pair("scrub_back", "scrub_fwd", "Rewind / Forward", parts);
+    // one control each, named as the Custom Radio's own list of controls names them
+    static const char* const one[][2] = {{"pause", "Play / Pause"}, {"repeat", "Repeat Song"}, {"next_track", "Next Song"}, {"prev_track", "Previous Song"},
+                                         {"scrub_fwd", "Seek Forward"}, {"scrub_back", "Seek Back"}, {"vol_up", "Volume Up"}, {"vol_down", "Volume Down"},
+                                         {"next_source", "Next Source"}, {"prev_source", "Previous Source"}};
+    for (auto& c : one)
+        if (const std::string k = get((std::string(p) + c[0]).c_str()); !k.empty()) parts.push_back(comboIcons(pad, k) + ": " + c[1]);
     std::vector<std::string> lines;
     for (size_t i = 0; i < parts.size(); i += 3) {
         std::string l;
@@ -1715,14 +1776,14 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     controls(hints);
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
-    std::vector<std::string> lines;
-    auto add = [&](const std::string& t, bool caps) {
-        if (!t.empty()) lines.push_back(caps ? upper(t.c_str()) : t);
+    std::vector<MidLine> lines;
+    auto add = [&](const std::string& t, bool caps, float size) {
+        if (!t.empty()) lines.push_back({caps ? upper(t.c_str()) : t, size});
     };
-    if (g_on[kShowStation]) add(s.station == kOff ? offLabel() : s.label, g_on[kStationCaps]);
+    if (g_on[kShowStation]) add(s.station == kOff ? offLabel() : s.label, g_on[kStationCaps], g_num[kStationSize]);
     for (bool artist : {g_on[kArtistFirst], !g_on[kArtistFirst]}) {
-        if (artist && g_on[kShowArtist]) add(song.artist, g_on[kArtistCaps]);
-        if (!artist && g_on[kShowTitle]) add(song.title, g_on[kTitleCaps]);
+        if (artist && g_on[kShowArtist]) add(song.artist, g_on[kArtistCaps], g_num[kArtistSize]);
+        if (!artist && g_on[kShowTitle]) add(song.title, g_on[kTitleCaps], g_num[kTitleSize]);
     }
     const float step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing], room = 2 * (R - selH / 2) - 0.03f;
     // How far into its song the station is: the game keeps each station going, played or not. Custom's comes
@@ -1748,12 +1809,12 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         if (!(len > 1 && len < 21600 && at >= 0)) len = 0;
     }
     const float bar = len > 0 ? seekRoom() : 0;
-    float y = cy - (step * static_cast<float>(lines.size()) + bar) / 2 + step / 2;
-    for (auto& t : lines) {
-        wheelText(t, cx, y, 0.032f * g_num[kTextSize], room, shown * g_num[kTextOpacity]);
-        y += step;
+    float y = cy - (midHeight(lines, step) + bar) / 2;  // the top of what comes next
+    for (auto& l : lines) {
+        wheelText(l.text, cx, y + step * l.size / 2, 0.032f * g_num[kTextSize] * l.size, room, shown * g_num[kTextOpacity]);
+        y += step * l.size;
     }
-    if (len > 0) seekBar(cx, y + (bar - step) / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
+    if (len > 0) seekBar(cx, y + bar / 2, room, at, len, g_seekRing ? ringRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.
@@ -2328,7 +2389,7 @@ void scriptMain() {
             slowDown(true);
             std::vector<std::string> hints;
             if (g_on[kHints]) {
-                const bool pad = combo.held && g_padStyle != 3, favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
+                const bool pad = padPrompts(combo.held), favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
                 if (!pods && g_on[kEdit] && slots[sel].id) {
                     const std::string star = pad ? padIcon(g_pad.starName) : mouseIcon('L'), move = pad ? padIcon(g_pad.moveName) : mouseIcon('R');
                     std::string l;
@@ -2358,7 +2419,7 @@ void scriptMain() {
                 if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + (current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
-            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, combo.held && g_padStyle != 3, hints);
+            drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, padPrompts(combo.held), hints);
             if (!want || !(wheelUsable() || self)) {
                 g_capture = false;
                 g_scroll = false;

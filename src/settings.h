@@ -7,7 +7,8 @@ enum Page { kLogos, kRing, kText, kSeek, kControls, kFxPage, kWheel, kPages };
 // Numbers: percent, unless the text says otherwise.
 enum NumberId {
     kUnselectedOpacity, kSelectedOpacity, kUnselectedSize, kSelectedSize, kRingThickness, kTextSize, kTextSpacing,
-    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kBlurStrength, kNumbers
+    kTextOpacity, kWheelSize, kWheelX, kWheelY, kDim, kFadeTime, kGameSpeed, kFilterStrength, kSkip, kSeekSize, kSeekOpacity, kSeekText, kControlsSize, kBlurStrength,
+    kSeekLength, kStationSize, kTitleSize, kArtistSize, kNumbers
 };
 struct Number {
     const char* key;
@@ -37,6 +38,10 @@ const Number kNumber[kNumbers] = {
     {"SeekBarTextSize", kSeek, "Seek Bar Text Size", "Size of the times beside the seek bars, in percent", 100, 50, 200, 5},
     {"ControlsSize", kControls, "Controls Text Size", "Size of the keys and buttons listed on screen, in percent", 100, 50, 200, 5},
     {"BlurStrength", kFxPage, "Blur Strength", "How strong the blur is, in percent", 100, 10, 100, 10},
+    {"SeekBarLength", kSeek, "Seek Bar Length", "How long the seek bars are, in percent. Their height stays as Seek Bar Size sets it", 100, 50, 200, 5},
+    {"StationTextSize", kText, "Station Name Size", "Size of the station's name, in percent of Text Size", 100, 50, 200, 5},
+    {"TitleTextSize", kText, "Song Title Size", "Size of the song's title, in percent of Text Size", 100, 50, 200, 5},
+    {"ArtistTextSize", kText, "Artist Size", "Size of the artist, in percent of Text Size", 100, 50, 200, 5},
 };
 
 // Choices of two words, the first one the default.
@@ -96,9 +101,19 @@ inline int padStyleIndex(const std::string& v) {
 // The other look settings, with their defaults. RingColor: logo (the selected logo's main colour), a name or RRGGBB.
 // TextColor and SeekBarColor: ring (the selected station's ring colour), a name or RRGGBB.
 // TextEffect: one of kEffects. TextEffectColor: auto (black, or white around dark text), a name or RRGGBB.
-const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font", "TextEffect", "TextEffectColor"};
-const char* const kLookTextDef[] = {"logo", "white", "ring", "game", "outline", "auto"};
-const int kLookTexts = 6;
+// SeekBarEffect: one of kEffects, around the seek bars. SeekBarShape: one of kShapes.
+const char* const kLookText[] = {"RingColor", "TextColor", "SeekBarColor", "Font", "TextEffect", "TextEffectColor", "SeekBarEffect", "SeekBarShape"};
+const char* const kLookTextDef[] = {"logo", "white", "ring", "game", "outline", "auto", "outline", "rectangle"};
+const int kLookTexts = 8;
+// The seek bars' ends: square, slightly rounded corners, or fully round.
+const char* const kShapes[] = {"rectangle", "rounded", "round"};
+const char* const kShapeNames[] = {"Rectangle", "Rounded Corners", "Round"};
+const int kShapeCount = 3;
+inline int shapeIndex(const std::string& v) {
+    for (int i = 0; i < kShapeCount; ++i)
+        if (_stricmp(kShapes[i], v.c_str()) == 0) return i;
+    return 0;
+}
 // What goes around the text. The bits are gametext.h's: 1 an outline, 2 a drop shadow, 4 a glow.
 const char* const kEffects[] = {"none", "outline", "shadow", "glow", "outline+shadow", "outline+glow"};
 const char* const kEffectNames[] = {"None", "Outline", "Drop Shadow", "Glow", "Outline and Shadow", "Outline and Glow"};

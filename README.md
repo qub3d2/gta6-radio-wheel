@@ -238,7 +238,7 @@ Vice City FM=FF5FA8
 | `TextColor` | `white` | Same as `RingColor`, without `logo`, or `ring` | Color of all the text. `ring`: the color the selected station's ring has |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
-| `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
+| `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
@@ -249,6 +249,9 @@ Vice City FM=FF5FA8
 | `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. The controls listed on screen keep the plain outline. Replaces `TextOutline`, which is read once to set this |
 | `TextEffectColor` | `auto` | Same as `RingColor`, without `logo`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text |
 | `TextSize` | 90 | 50 to 200 | Size of the text |
+| `StationTextSize` | 100 | 50 to 200 | Size of the station's name, in percent of `TextSize` |
+| `TitleTextSize` | 100 | 50 to 200 | Size of the song's title, in percent of `TextSize` |
+| `ArtistTextSize` | 100 | 50 to 200 | Size of the artist, in percent of `TextSize` |
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
 | `TextOpacity` | 75 | 0 to 100 | How solid the text is |
 
@@ -265,6 +268,9 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
 | `SeekBarColor` | `ring` | Same as `RingColor`, without `logo`, or `ring` | Color of the seek bars. `ring`: the color the station's ring has |
 | `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
+| `SeekBarLength` | 100 | 50 to 200 | How long the seek bars are. Their height stays as `SeekBarSize` sets it |
+| `SeekBarShape` | `rectangle` | `rectangle`, `rounded`, `round` | The seek bars' ends: square, rounded corners, or fully round |
+| `SeekBarEffect` | `outline` | Same as `TextEffect` | What goes around the seek bars: an outline, a drop shadow, a glow |
 | `SeekBarOpacity` | 75 | 0 to 100 | How solid the seek bars and their times are. Text Opacity doesn't count for them |
 | `SeekBarTextSize` | 100 | 50 to 200 | Size of the times beside the seek bars |
 | `SeekBarScale` | `yes` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |

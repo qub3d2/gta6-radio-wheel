@@ -24,8 +24,8 @@ inline std::string be32(uint32_t v) {
 // How much of the pixel at distance d from the edge (negative: inside) is covered.
 inline float edge(float d) { return (std::min)((std::max)(0.5f - d, 0.0f), 1.0f); }
 
-// raw: n rows of a zero byte and n pixels, four bytes each (RGBA).
-inline bool writePng(const std::string& path, int n, const std::string& raw) {
+// raw: h rows of a zero byte and w pixels, four bytes each (RGBA).
+inline bool writePng(const std::string& path, int w, int h, const std::string& raw) {
     uint32_t s1 = 1, s2 = 0;
     for (unsigned char b : raw) {
         s1 = (s1 + b) % 65521;
@@ -44,7 +44,7 @@ inline bool writePng(const std::string& path, int n, const std::string& raw) {
     z += be32(s2 << 16 | s1);
     std::string png("\x89PNG\r\n\x1a\n", 8);
     auto chunk = [&](const std::string& body) { png += be32(static_cast<uint32_t>(body.size() - 4)) + body + be32(pngCrc(body)); };
-    chunk("IHDR" + be32(n) + be32(n) + std::string("\x08\x06\0\0\0", 5));
+    chunk("IHDR" + be32(w) + be32(h) + std::string("\x08\x06\0\0\0", 5));
     chunk("IDAT" + z);
     chunk("IEND");
     FILE* f = nullptr;
@@ -52,6 +52,7 @@ inline bool writePng(const std::string& path, int n, const std::string& raw) {
     bool ok = fwrite(png.data(), 1, png.size(), f) == png.size();
     return fclose(f) == 0 && ok;
 }
+inline bool writePng(const std::string& path, int n, const std::string& raw) { return writePng(path, n, n, raw); }
 
 // inner: the hole's half-width, of 79 for the ring's own.
 inline bool writeRing(const std::string& path, bool round, uint32_t rgb, float inner) {

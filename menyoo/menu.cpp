@@ -76,6 +76,14 @@ void onEffect(uintptr_t i) {
     set("TextEffect", kEffects[i]);
     g_api->notify("Radio Wheel", "Text Effect", kEffectNames[i]);
 }
+void onSeekEffect(uintptr_t i) {
+    set("SeekBarEffect", kEffects[i]);
+    g_api->notify("Radio Wheel", "Seek Bar Effect", kEffectNames[i]);
+}
+void onSeekShape(uintptr_t i) {
+    set("SeekBarShape", kShapes[i]);
+    g_api->notify("Radio Wheel", "Seek Bar Shape", kShapeNames[i]);
+}
 void onEffectAuto(uintptr_t) {
     set("TextEffectColor", "auto");
     g_api->notify("Radio Wheel", "Effect Color", "Automatic");
@@ -363,6 +371,12 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(colors, kColors[i], "Use this text color", onTextColor, i);
         api->add_action(colors, "Custom", "How to use a color of your own, by its hex code", onCustomColor, 1);
     }
+    if (uint32_t shapes = api->register_child_submenu(pages[kSeek], "Seek Bar Shape", "The seek bars' ends: square, rounded corners, or fully round"))
+        for (uintptr_t i = 0; i < static_cast<uintptr_t>(kShapeCount); ++i)
+            api->add_action(shapes, kShapeNames[i], "Use this shape", onSeekShape, i);
+    if (uint32_t effects = api->register_child_submenu(pages[kSeek], "Seek Bar Effect", "What goes around the seek bars: an outline, a drop shadow, a glow"))
+        for (uintptr_t i = 0; i < static_cast<uintptr_t>(kEffectCount); ++i)
+            api->add_action(effects, kEffectNames[i], "Use this effect", onSeekEffect, i);
     if (uint32_t effects = api->register_child_submenu(pages[kText], "Text Effect", "What goes around the text: an outline, a drop shadow, a glow"))
         for (uintptr_t i = 0; i < static_cast<uintptr_t>(kEffectCount); ++i)
             api->add_action(effects, kEffectNames[i], "Use this text effect", onEffect, i);
