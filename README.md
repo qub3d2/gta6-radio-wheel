@@ -6,7 +6,7 @@ A round, GTA V-style radio station selector for GTA VI on PC. Hold a key, point 
 
 It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1**, developed on [vodka](https://github.com/skuza-oss/vodka). It also adds its settings to [Kerosene](https://github.com/ACDevkit/Kerosene)'s menu.
 
-![The radio wheel open over a red supercar on Ocean Beach, with the station, artist and song in the middle](docs/images/wheel.jpg)
+![The radio wheel open over a red supercar under palm trees at Vice Beach, with the station, artist and song in the middle](docs/images/wheel.jpg)
 
 > **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel works without them (numbered or named badges, and a plain font), and you can [make them from your own copy](#logos-and-the-games-font).
 
@@ -46,27 +46,19 @@ Change the look in game and see it on the wheel right away. Every option is list
 
 | Wheel background | Rounded square, in the station's color |
 |---|---|
-| ![A see-through dark disc behind the wheel, with The Chamber 106.6 selected](docs/images/wheel-background.jpg) | ![A rounded square wheel with a purple background, the color of Kaleidoscope FM](docs/images/rounded-square.jpg) |
+| ![A see-through dark disc behind the wheel, with Honey FM selected and a short white seek bar](docs/images/wheel-background.jpg) | ![A rounded square wheel with a purple background, the color of Kaleidoscope FM](docs/images/rounded-square.jpg) |
 
-| Square wheel | No background, larger logos |
+| Square wheel | No background |
 |---|---|
-| ![A square wheel with square logos, with Leonida Jazz Radio selected](docs/images/square-wheel.jpg) | ![The wheel with no background over a red supercar under palm trees](docs/images/no-background.jpg) |
+| ![A square wheel with square logos, with Leonida Jazz Radio selected](docs/images/square-wheel.jpg) | ![The wheel with no background, with Cocoteo FM selected](docs/images/no-background.jpg) |
 
 | Light background, dark text | A size for each line of text |
 |---|---|
 | ![A white wheel background with black text and a black seek bar](docs/images/light-background.jpg) | ![A large station name above a small artist and a medium song title](docs/images/text-sizes.jpg) |
 
-| Seek bar: shape, length and effect | Everything in the station's color |
+| Everything in the station's color | PlayStation or Xbox button prompts |
 |---|---|
-| ![A short white rectangular seek bar under Honey FM](docs/images/seek-bar.jpg) | ![Red text, seek bar, border and prompts for Circoloco Records Radio](docs/images/station-colors.jpg) |
-
-| Controller prompts in color | Or in black and white |
-|---|---|
-| ![Xbox button prompts with colored face buttons](docs/images/prompts-color.jpg) | ![Xbox button prompts in black and white](docs/images/prompts-black-white.jpg) |
-
-| Blur behind the wheel |
-|---|
-| ![The game blurred behind a wheel with no background](docs/images/blur.jpg) |
+| ![Red text, seek bar, border and prompts for Circoloco Records Radio](docs/images/station-colors.jpg) | ![PlayStation button prompts beside a wheel with no background](docs/images/prompts-playstation.jpg) |
 
 The Thrillbilly screenshot was taken during development, so small details differ from the current version.
 
