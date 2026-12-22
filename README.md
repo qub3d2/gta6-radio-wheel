@@ -6,7 +6,7 @@ A round, GTA V-style radio station selector for GTA VI on PC. Hold a key, point 
 
 It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the Xbox Series build **1.0.2.1**, developed on [vodka](https://github.com/skuza-oss/vodka). It also adds its settings to [Kerosene](https://github.com/ACDevkit/Kerosene)'s menu.
 
-![The radio wheel open in a car, with the station, song and artist in the middle](docs/images/wheel.jpg)
+![The radio wheel open over a red supercar on Ocean Beach, with the station, artist and song in the middle](docs/images/wheel.jpg)
 
 > **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel works without them (numbered or named badges, and a plain font), and you can [make them from your own copy](#logos-and-the-games-font).
 
@@ -25,6 +25,8 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
+- **Your own look.** A background behind the wheel, a round or square wheel, spacing and logo size, a size for each line of text, seek bar shapes, and any part in the selected station's own color.
+- **The game's own menu sounds** and the blur of its radio menu, if you like.
 - **Presets** to switch between: round or square logos, in color or two-tone, and two after GTA V's wheel. Save your own too.
 - **More than 30 settings**, changed in game through [Kerosene](https://github.com/ACDevkit/Kerosene) or [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12), or in a text file. Changes show at once.
 
@@ -42,15 +44,31 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 Change the look in game and see it on the wheel right away. Every option is listed under [Customization](#customization).
 
-| Square logos | Ring color |
+| Wheel background | Rounded square, in the station's color |
 |---|---|
-| ![Square station logos beside the Logos page in Menyoo](docs/images/square-logos.jpg) | ![An orange ring around Honey FM beside the Ring Color page in Menyoo](docs/images/ring-color.jpg) |
+| ![A see-through dark disc behind the wheel, with The Chamber 106.6 selected](docs/images/wheel-background.jpg) | ![A rounded square wheel with a purple background, the color of Kaleidoscope FM](docs/images/rounded-square.jpg) |
 
-| Text color | Black and white logos |
+| Square wheel | No background, larger logos |
 |---|---|
-| ![Red station, artist and song text beside the Text Color page in Menyoo](docs/images/text-color.jpg) | ![Grey logos beside an early Radio Wheel page in Menyoo](docs/images/menyoo-black-and-white.jpg) |
+| ![A square wheel with square logos, with Leonida Jazz Radio selected](docs/images/square-wheel.jpg) | ![The wheel with no background over a red supercar under palm trees](docs/images/no-background.jpg) |
 
-The Thrillbilly and black and white screenshots were taken during development, so small details differ from the current version.
+| Light background, dark text | A size for each line of text |
+|---|---|
+| ![A white wheel background with black text and a black seek bar](docs/images/light-background.jpg) | ![A large station name above a small artist and a medium song title](docs/images/text-sizes.jpg) |
+
+| Seek bar: shape, length and effect | Everything in the station's color |
+|---|---|
+| ![A short white rectangular seek bar under Honey FM](docs/images/seek-bar.jpg) | ![Red text, seek bar, border and prompts for Circoloco Records Radio](docs/images/station-colors.jpg) |
+
+| Controller prompts in color | Or in black and white |
+|---|---|
+| ![Xbox button prompts with colored face buttons](docs/images/prompts-color.jpg) | ![Xbox button prompts in black and white](docs/images/prompts-black-white.jpg) |
+
+| Blur behind the wheel |
+|---|
+| ![The game blurred behind a wheel with no background](docs/images/blur.jpg) |
+
+The Thrillbilly screenshot was taken during development, so small details differ from the current version.
 
 ## Controls
 
@@ -386,10 +404,12 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [x] Presets to switch between, including GTA V's, and your own saved ones
 - [x] Custom colors by hex code, and a color of their own for the seek bars
 - [x] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
+- [x] Wheel background, square wheels, blur, and a station's own color for any part
+- [ ] A website to customize the wheel, with a preview, that saves your choices as a `RadioWheel.ini`
 
 **Compatibility and code**
 
-- [ ] Offer the controller patch to ViceHook, so nobody needs a custom build
+- [x] Controller on any ViceHook, without a custom build
 - [ ] Fix slow motion (`GameSpeed` below 100) upsetting the game until a restart
 - [ ] Support other game builds
 - [ ] Test on other compatibility layers
