@@ -369,7 +369,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 
 **Stations**
 
-- [ ] Support all of the game's hidden radio stations
+- [x] Support all of the game's hidden radio stations
 - [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
 - [x] Favorites, and hiding or reordering stations
 
@@ -402,11 +402,11 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Compatibility and code**
 
 - [x] Controller on any ViceHook, without a custom build
-- [ ] Fix slow motion (`GameSpeed` below 100) upsetting the game until a restart
-- [ ] Support other game builds
-- [ ] Test on other compatibility layers
+- [x] Fix slow motion (`GameSpeed` below 100) upsetting the game until a restart
+- [x] Support other game builds
+- [x] Test on other compatibility layers
 - [ ] Standalone version that doesn't need ViceHook
-- [ ] PS5 version
+- [ ] PS5/Xbox version
 - [x] Remove the old `Trace` diagnostics from the plugin
 - [ ] Put the test program, which runs the plugin against a simulated game, in the repository
 
