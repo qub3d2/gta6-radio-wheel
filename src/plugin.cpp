@@ -2135,11 +2135,181 @@ bool settingsChanged() {
 
 std::atomic<bool> g_selfOpen{false};  // the wheel is shown by the test: closing it tunes nothing
 
+// After the test, for screenshots: while a file RadioWheel\show.txt is there the wheel stays up, with the settings
+// as RadioWheel.ini has them at that moment. A line "tune <n>" in it tunes to that station first, "scroll <n>" turns
+// the mouse wheel that many notches (the pages) once the wheel is up.
+// Screenshot staging, also only with selftest.txt there: RadioWheel\scene.txt is run once and removed. Lines:
+//   goto <x> <y>      to the road nearest that spot, vehicle and all
+//   car <model key>   a new vehicle here, the player at its wheel (the one before is deleted if this made it)
+//   model <hash>      SET_PLAYER_MODEL
+//   time <h> <m>      the clock
+//   turn <degrees>    turns the vehicle on the spot
+//   who               logs the player's character, model and place
+void selfScene() {
+    const std::string path = g_dir + "RadioWheel\\scene.txt";
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return;
+    static Vehicle mine{};
+    char line[128];
+    while (fgets(line, sizeof line, f)) {
+        const Ped me = PLAYER::PLAYER_PED_ID();
+        float x = 0, y = 0, deg = 0;
+        unsigned long long key = 0;
+        int h = 0, m = 0;
+        if (sscanf(line, "goto %f %f", &x, &y) == 2) {
+            const bool riding = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
+            const Entity what = riding ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : me;
+            Vector3 at{};
+            at.x = x, at.y = y, at.z = 60.0f;
+            ENTITY::FREEZE_ENTITY_POSITION(what, TRUE);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(what, at, FALSE, FALSE, FALSE, 0.0f);
+            Vector3 node{};
+            uint64_t heading = 0;
+            bool found = false;
+            for (int i = 0; i < 40 && !found; ++i) {  // the roads there load in
+                STREAMING::REQUEST_COLLISION_AT_COORD(at);
+                WAIT(500);
+                for (int type = 0; type < 3 && !found; ++type) {
+                    node = {}, heading = 0;
+                    found = PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(at, reinterpret_cast<Any>(&node), reinterpret_cast<Any>(&heading), type, 3.0f, FALSE) != FALSE && (node.x != 0 || node.y != 0);
+                }
+                if (!found) {
+                    const int id = PATHFIND::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING(at, 1, reinterpret_cast<Any>(&node), reinterpret_cast<Any>(&heading), 1, 3.0f, FALSE);
+                    if (PATHFIND::IS_VEHICLE_NODE_ID_VALID(id)) {
+                        PATHFIND::GET_VEHICLE_NODE_POSITION(id, reinterpret_cast<Any>(&node));
+                        found = node.x != 0 || node.y != 0;
+                    }
+                }
+                if (!found && i >= 6) {  // no road answer: the ground itself, from above
+                    Vector3 from = at, normal{};
+                    from.z = 200.0f;
+                    uint64_t z = 0;
+                    if (MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD(from, reinterpret_cast<Any>(&z), reinterpret_cast<Any>(&normal))) {
+                        float gz = 0;
+                        memcpy(&gz, &z, sizeof gz);
+                        node = at, node.z = gz;
+                        found = true;
+                        logf("scene: ground at %.1f", gz);
+                    }
+                }
+            }
+            float hd = 0;
+            memcpy(&hd, &heading, sizeof hd);
+            if (found) {
+                node.z += 1.0f;
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(what, node, FALSE, FALSE, FALSE, 0.0f);
+                ENTITY::SET_ENTITY_HEADING(what, hd);
+            }
+            WAIT(3000);
+            ENTITY::FREEZE_ENTITY_POSITION(what, FALSE);
+            if (riding) VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(what, FALSE, 0, FALSE);
+            logf("scene: goto %.1f %.1f: %s %.1f %.1f %.1f heading %.0f", x, y, found ? "road at" : "no road near, left at", node.x, node.y, node.z, hd);
+        } else if (sscanf(line, "car %llx", &key) == 1) {
+            const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, TRUE);
+            const bool riding = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
+            const Entity old = riding ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Entity{};
+            const float hd = ENTITY::GET_ENTITY_HEADING(riding ? old : me);
+            Vector3 up = at;
+            up.z += 30.0f;
+            if (riding) {  // out of the way of the new one
+                ENTITY::FREEZE_ENTITY_POSITION(old, TRUE);
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(old, up, FALSE, FALSE, FALSE, 0.0f);
+            }
+            Vehicle v{};
+            const BOOL ok = spawnVehicle(key, at, hd, &v);
+            if (ok) {
+                PED::SET_PED_INTO_VEHICLE(me, v, -1);
+                WAIT(500);
+                VEHICLE::SET_VEHICLE_ENGINE_ON(v, TRUE, TRUE, FALSE);
+                VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(v, FALSE, 0, FALSE);
+                VEHICLE::SET_VEHICLE_DIRT_LEVEL(v, 0.0f);
+                if (riding && memcmp(&old, &mine, sizeof old) == 0) VEHICLE::DELETE_VEHICLE(reinterpret_cast<Any>(&mine));
+                mine = v;
+                WAIT(4000);
+            } else if (riding) {
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(old, at, FALSE, FALSE, FALSE, 0.0f);
+                ENTITY::FREEZE_ENTITY_POSITION(old, FALSE);
+            }
+            logf("scene: car %llx: %s, radio %s", key, ok ? "made" : "refused", inRadioVehicle() ? "yes" : "no");
+        } else if (sscanf(line, "model %llx", &key) == 1) {
+            PLAYER::SET_PLAYER_MODEL(0, static_cast<Hash>(key), FALSE);
+            WAIT(2000);
+            logf("scene: model %llx asked", key);
+        } else if (sscanf(line, "time %d %d", &h, &m) == 2) {
+            CLOCK::SET_CLOCK_TIME(h, m, 0, FALSE);
+            logf("scene: clock %02d:%02d", h, m);
+        } else if (sscanf(line, "at %f %f %f", &x, &y, &deg) == 3) {
+            const bool riding = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
+            const Entity what = riding ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : me;
+            Vector3 at{};
+            at.x = x, at.y = y, at.z = deg;
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(what, at, FALSE, FALSE, FALSE, 0.0f);
+            WAIT(1500);
+            if (riding) VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(what, FALSE, 0, FALSE);
+            WAIT(1500);
+            const Vector3 now = ENTITY::GET_ENTITY_COORDS(what, TRUE);
+            logf("scene: at %.1f %.1f %.1f, now %.1f %.1f %.1f", x, y, deg, now.x, now.y, now.z);
+        } else if (sscanf(line, "turn %f", &deg) == 1) {
+            const bool riding = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
+            const Entity what = riding ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : me;
+            ENTITY::SET_ENTITY_HEADING(what, ENTITY::GET_ENTITY_HEADING(what) + deg);
+            logf("scene: turned %.0f", deg);
+        } else if (!strncmp(line, "who", 3)) {
+            const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, TRUE);
+            logf("scene: character %08X, model %08X, at %.1f %.1f %.1f heading %.0f, cam %.0f", static_cast<unsigned>(PLAYER::VI_GET_PLAYER_CHARACTER_HASH(0)),
+                 static_cast<unsigned>(ENTITY::GET_ENTITY_MODEL(me)), at.x, at.y, at.z, ENTITY::GET_ENTITY_HEADING(me), CAM::GET_GAMEPLAY_CAM_RELATIVE_HEADING());
+        }
+    }
+    fclose(f);
+    DeleteFileA(path.c_str());
+    logf("scene: done");
+}
+
+void selfShow() {
+    selfScene();
+    static ULONGLONG next = 0, scrollAt = 0;
+    static bool shown = false;
+    static int scroll = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (scroll && shown && now >= scrollAt) {
+        g_scrolled += scroll > 0 ? 1 : -1;
+        scroll += scroll > 0 ? -1 : 1;
+        scrollAt = now + 500;
+    }
+    if (now < next) return;
+    next = now + 200;
+    const std::string path = g_dir + "RadioWheel\\show.txt";
+    const bool there = GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (there && !shown) {
+        int tune = -1;
+        scroll = 0;
+        if (FILE* f = fopen(path.c_str(), "r")) {
+            char line[64];
+            while (fgets(line, sizeof line, f)) {
+                sscanf(line, "tune %d", &tune);
+                sscanf(line, "scroll %d", &scroll);
+            }
+            fclose(f);
+        }
+        if (tune >= 0 && tune < AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS()) {
+            tuneTo(tune);
+            WAIT(1500);  // its song's name comes up
+        }
+        logf("selftest: show, station %d, %d notches", heardStation(), scroll);
+        scrollAt = now + 2500;
+    }
+    if (there != shown) g_selfOpen = shown = there;
+}
+
 void selfTest() {
-    static int step = GetFileAttributesA((g_dir + "RadioWheel\\selftest.txt").c_str()) != INVALID_FILE_ATTRIBUTES ? 0 : -1;
+    static const bool armed = GetFileAttributesA((g_dir + "RadioWheel\\selftest.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    static int step = armed ? 0 : -1;
     static ULONGLONG at = 0;
     static int from = kOff, fails = 0;
-    if (step < 0) return;
+    if (step < 0) {
+        if (armed) selfShow();
+        return;
+    }
     const ULONGLONG now = GetTickCount64();
     auto check = [](bool ok, const char* what) {
         if (!ok) ++fails;
