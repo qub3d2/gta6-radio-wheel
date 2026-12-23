@@ -33,6 +33,8 @@
 #include "settings.h"
 #include "stations.h"
 #include "radiolink.h"
+#include "nowplaying.h"
+#include "spotify.h"
 #include "natives.h"
 
 #include <tlhelp32.h>
@@ -778,6 +780,7 @@ void onUnload() {
     probe::stop();
     padreader::stop();
     srcblock::releaseAll(g_base);
+    nowplaying::stop();
     podSave();
     slowDown(false);
     stopFilter();
@@ -982,6 +985,51 @@ bool isCustom(int station) {
     return def && readable(def, 12) && *reinterpret_cast<uint32_t*>(def + 8) == kCustomStation;
 }
 
+// c4k3ss's GTA VI Spotify Radio adds its station the same way, under the same name hash. Which mod's it is shows in the
+// game's own table of names: rva 0x4C07E20(hash, &row) copies the station's row there, its text at row + 4. The Spotify
+// mod answers that lookup, and its texts, by itself (its setup.rs and songs.rs).
+uint32_t rowText(uint32_t station) {
+    __try {
+        static const unsigned char code[] = {0x48, 0x8B, 0x05, 0xD1, 0x4F, 0xF5, 0x05, 0x49, 0x89, 0xD1, 0x0F, 0xB7, 0x50, 0x10};
+        if (memcmp(g_base + 0x4C07E20, code, sizeof code) != 0) return 0;
+        alignas(16) uint32_t row[8] = {};
+        reinterpret_cast<void (*)(uint32_t, void*)>(g_base + 0x4C07E20)(station, row);
+        return row[1];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool isSpotify(int station) {
+    static bool spotify = false;
+    static ULONGLONG next = 0;
+    if (!isCustom(station)) return false;
+    if (GetTickCount64() < next) return spotify;
+    next = GetTickCount64() + 1000;
+    char buf[8];
+    const uint32_t text = rowText(kCustomStation);
+    // without a row of its own (the mod couldn't add it) its song texts still say that it is there
+    const bool now = text == spotify::kNameText || (text != kCustomStation && textSiteOk() && !gameTextRaw(kCustomStation, buf, sizeof buf) &&
+                                                    gameTextRaw(textHash("vi_radio_song_title"), buf, sizeof buf, true));
+    if (now != spotify) logf(now ? "the added station is Spotify's (GTA VI Spotify Radio)" : "the added station is Custom's (GTA6 Custom Radio)");
+    return spotify = now;
+}
+
+// Its song's texts can be asked for at any time, on foot too, and also before the station plays: it goes on with that song.
+Song spotifySong() {
+    Song s;
+    char buf[512];
+    if (!textSiteOk()) return s;
+    if (gameTextRaw(textHash("vi_radio_song_title"), buf, sizeof buf, true)) s.title = buf;
+    if (gameTextRaw(textHash("vi_radio_song_artist"), buf, sizeof buf, true)) s.artist = buf;
+    if (s.artist.empty() && s.title == "Spotify") s.title.clear();  // what it says before Spotify has played anything
+    return s;
+}
+
+// The mod reads the controller itself: with D-pad Left held, B is the next song and X the previous one, while its
+// station plays. Those two are its own then, or a press would also switch the radio off or move a station.
+bool spotifyButtons(WORD held) { return (held & 0x0004) && isSpotify(heardStation()) && spotify::skips(); }
+
 // Custom has no game track. The mod answers the game's song and artist lines of the vehicle playing it (natives
 // 2698153DBC2B0B9A and 4561E0BA4D1CE9CA, rva 0x4BF3A10 / 0x4BF39B0, its song_hook.cpp) with labels of its own, and
 // their text with the playing file's title and artist (text_hook.cpp). Without a vehicle there is nothing to ask.
@@ -1008,6 +1056,15 @@ const Song& songOn(int station) {
     ULONGLONG now = GetTickCount64();
     if (station == last && now < next) return song;
     next = now + 250;
+    if (isSpotify(station)) {
+        Song s = spotifySong();
+        if (station != last || s.title != song.title || s.artist != song.artist)
+            logf("song: station %d (Spotify) \"%s\" / \"%s\"", station + 1, s.title.c_str(), s.artist.c_str());
+        last = station;
+        lastNumber = 0;
+        song = std::move(s);
+        return song;
+    }
     if (isCustom(station)) {
         // The natives answer for whatever the vehicle plays: another station's song unless it's on Custom.
         Song s = heardStation() == station ? customSong() : Song{};
@@ -1300,6 +1357,7 @@ std::string stationLabel(int i) {
     snprintf(hex, sizeof hex, "0x%08X", static_cast<unsigned>(key));
     std::string name = iniGet("Names", hex, "");
     if (!name.empty()) return name;
+    if (isSpotify(i)) return "Spotify";
     name = gameText(static_cast<uint32_t>(key));
     if (!name.empty()) return name;
     if (isCustom(i)) return "Custom";  // the mod names it through its own text label; this is for until it does
@@ -1398,17 +1456,47 @@ void loadLook() {
 }
 
 // RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (tools/cut_logos.py, grey_logos.py)
-int logoFile(const std::string& file) {
+const char* const kSpotifyFile = "spotify.png";
+
+// The cover of Spotify's song, where the Spotify mod is set to show covers. Asks for it, so to be called while it is
+// wanted; open: the wheel is on screen.
+nowplaying::Cover spotifyCover(bool open) {
+    if (!spotify::covers()) return {};
+    nowplaying::wantCover(g_dir + "RadioWheel\\", g_on[kRound], g_on[kColor], open);
+    const nowplaying::Cover c = nowplaying::cover();
+    static std::string shown;
+    if (c.file != shown) {
+        shown = c.file;
+        g_ringKnown.erase(kSpotifyFile);  // the ring takes the cover's colour
+        logf("Spotify's cover: %s", shown.empty() ? "none, its icon instead" : shown.substr(shown.find_last_of('\\') + 1).c_str());
+    }
+    return c;
+}
+
+int logoFile(const std::string& file, bool open = true) {
+    if (file == kSpotifyFile) {
+        static std::string last;
+        static int id = -1;
+        const std::string cover = spotifyCover(open).file;
+        if (cover != last) id = cover.empty() ? -1 : createTexture(cover.c_str());
+        last = cover;
+        if (id >= 0) return id;
+    }
     // createTexture takes milliseconds on ViceHook 0.13, and a path keeps its id: asked once
     static std::map<std::string, std::pair<int, ULONGLONG>> made;  // the id, and when one that failed is tried again
     const std::string path = g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file;
     const auto known = made.find(path);
     if (known != made.end() && (known->second.first >= 0 || GetTickCount64() < known->second.second)) return known->second.first;
-    const int id = createTexture(path.c_str());
+    int id = createTexture(path.c_str());
+    if (id < 0 && file == kSpotifyFile) {  // no logo of the player's for it: the mod's own icon
+        const std::string icon = spotify::icon(g_dir + "RadioWheel\\", g_on[kRound], g_on[kColor]);
+        if (!icon.empty()) id = createTexture(icon.c_str());
+    }
     made[path] = {id, GetTickCount64() + 3000};
     return id;
 }
 std::string stationFile(int i) {
+    if (isSpotify(i)) return kSpotifyFile;
     if (isCustom(i)) return "custom.png";
     char file[32];
     snprintf(file, sizeof file, "%08x.png", static_cast<unsigned>(AUDIO::GET_RADIO_STATION_NAME(i)));
@@ -1431,10 +1519,16 @@ uint32_t stationRgb(const Slot& s) {
     uint32_t rgb = 0x2B70C2;
     const std::string own = iniGet("RingColors", s.label.c_str(), "");
     if (!own.empty() && ringColor(own, &rgb)) return g_ringKnown[s.file] = rgb;
+    if (s.file == kSpotifyFile) {
+        const nowplaying::Cover c = spotifyCover(true);
+        if (c.hasRgb) return g_ringKnown[s.file] = c.rgb;
+    }
     if (!own.empty()) logf("[RingColors] %s=%s is neither a colour name nor RRGGBB", s.label.c_str(), own.c_str());
     // Afro Bank FM: the green of its map, which the white and grey around it outweigh
     if (_stricmp(s.file.c_str(), "f3992334.png") == 0) return g_ringKnown[s.file] = 0x399B48;
-    if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + s.file, &rgb)) mainColor(g_dir + "RadioWheel\\logos\\square\\" + s.file, &rgb);
+    if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + s.file, &rgb) && !mainColor(g_dir + "RadioWheel\\logos\\square\\" + s.file, &rgb) &&
+        s.file == kSpotifyFile)
+        mainColor(spotify::icon(g_dir + "RadioWheel\\", true, true), &rgb);
     return g_ringKnown[s.file] = rgb;
 }
 
@@ -1453,7 +1547,7 @@ void warmLogos() {
     const int count = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
     if (count <= 0 || count >= 64) return;
     std::vector<int> ids{g_texBadge, g_texOff, g_texStar, g_ringLogo ? -1 : ringTexture(g_on[kRound], g_ringRgb)};
-    for (int i = 0; i < count; ++i) ids.push_back(logoFile(stationFile(i)));
+    for (int i = 0; i < count; ++i) ids.push_back(logoFile(stationFile(i), false));
     if (g_on[kOnDemand])
         for (int i = 0; i < kShows; ++i) ids.push_back(logoFile(showFile(i)));
     ids.erase(std::remove_if(ids.begin(), ids.end(), [](int id) { return id < 0; }), ids.end());
@@ -1860,7 +1954,10 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     // from the Custom Radio mod, while it plays (the game's is the hidden song Custom's sound replaces).
     float at = 0, len = 0;
     if (g_on[kSeekBar] && s.station != kOff && s.station >= 0) {
-        if (isCustom(s.station)) {
+        if (isSpotify(s.station)) {  // from Windows' media controls
+            nowplaying::want();
+            if (song.title.empty() || !nowplaying::time(at, len)) len = 0;
+        } else if (isCustom(s.station)) {
             if (heardStation() != s.station || !radioLinkTime(at, len)) len = 0;
         } else if (s.id && (!song.title.empty() || !song.artist.empty())) {  // a song, not the DJ or an ad
             len = vh::invoke<float>(0xBD161DCEA2827A85ull, s.id);  // _GET_CURRENT_TRACK_DURATION
@@ -1983,6 +2080,7 @@ public:
     bool held = false;       // D-pad Left is down for the wheel, and has been for PadHoldTime: it should be open
     bool tapped = false;     // let go before that, this frame
     bool away = false;       // one of the game's menus is up: the button is the game's
+    bool spotify = false;    // X and B change Spotify's song, by the Spotify mod
     VhPad pad{};
     WORD pressed = 0;  // of the wheel's own buttons below, since the last frame
 
@@ -2006,6 +2104,8 @@ public:
         const WORD podButtons = g_pad.page | g_pad.play | g_pad.next | g_pad.prev | g_pad.back | g_pad.ahead;
         const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page | g_pad.power | (g_on[kEdit] ? g_pad.star | g_pad.move : 0) : 0;
         pressed = pad.buttons & ~last_ & mine;
+        spotify = open && !pods && spotifyButtons(pad.buttons);
+        if (spotify) pressed &= ~0x6000;  // X and B
         last_ = pad.buttons;
         // The wheel's own buttons and the four face buttons are kept from the game while the wheel is up (a press
         // meant for the wheel would punch, jump or brake), and each until it is let go, also after the wheel closed.
@@ -2501,6 +2601,9 @@ void scriptMain() {
             for (Slot& slot : slots)
                 if (slot.station != kOff) slot.logo = logoFile(slot.file);
         }
+        if (open && !pods)
+            for (Slot& slot : slots)
+                if (slot.file == kSpotifyFile) slot.logo = logoFile(slot.file);  // the next song's cover
         if (stationsChanged() && open && !pods && !page(pageNow)) page(kRadioPage);
         selfTest();
         // Not over the game's own menus: on foot with headphones the wheel's button is also theirs
@@ -2697,13 +2800,16 @@ void scriptMain() {
             if (g_on[kHints]) {
                 const bool pad = padPrompts(combo.held), favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
                 if (!pods && g_on[kEdit] && slots[sel].id) {
-                    const std::string star = pad ? padIcon(g_pad.starName) : mouseIcon('L'), move = pad ? padIcon(g_pad.moveName) : mouseIcon('R');
+                    const auto free = [&](WORD button) { return !combo.spotify || !(button & 0x6000); };
+                    const std::string star = !pad ? mouseIcon('L') : free(g_pad.star) ? padIcon(g_pad.starName) : "";
+                    const std::string move = !pad ? mouseIcon('R') : free(g_pad.move) ? padIcon(g_pad.moveName) : "";
                     std::string l;
                     if (!star.empty() && !carried) l = star + (slots[sel].favorite ? ": Unfavorite" : ": Favorite");
                     if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? "Let Go of " + move + ": Drop" : "Hold " + move + ": Move");
                     if (!l.empty()) hints.push_back(l);
                 }
-                if (slots[sel].station >= 0 && isCustom(slots[sel].station))
+                if (pad && combo.spotify && !pods) hints.push_back(padIcon("B") + ": Next Song     " + padIcon("X") + ": Previous Song");
+                if (slots[sel].station >= 0 && isCustom(slots[sel].station) && !isSpotify(slots[sel].station))
                     for (const std::string& l : customKeys(pad)) hints.push_back("Custom: " + l);
                 static const char* const names[] = {"Favorites", "All Stations", "On Demand"};
                 std::string l;
@@ -2721,7 +2827,7 @@ void scriptMain() {
                     if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": On Demand";
                 }
                 if (!l.empty()) hints.push_back(l);
-                const std::string onOff = pad ? padIcon(g_pad.powerName) : mouseIcon('M');
+                const std::string onOff = !pad ? mouseIcon('M') : combo.spotify && (g_pad.power & 0x6000) ? "" : padIcon(g_pad.powerName);
                 if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + (current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
@@ -2809,7 +2915,7 @@ void scriptMain() {
         static ULONGLONG linkAt = 0;
         if (GetTickCount64() >= linkAt) {
             linkAt = GetTickCount64() + 250;
-            radioLinkSetFoot(onHeadphones() && isCustom(heardStation()));
+            radioLinkSetFoot(onHeadphones() && isCustom(heardStation()) && !isSpotify(heardStation()));
         }
         WAIT(0);
     }

@@ -64,8 +64,8 @@ def plain(name):
 
 def file_for(stem):
     """The logo file for a picture's name, or None."""
-    if stem.lower() == "custom":
-        return "custom.png"
+    if stem.lower() in ("custom", "spotify"):
+        return stem.lower() + ".png"
     if len(stem) == 8 and all(c in "0123456789abcdefABCDEF" for c in stem):
         return stem.lower() + ".png"
     names = {}
@@ -91,7 +91,7 @@ def folder(logos, pictures):
         main(logos, os.path.join(pictures, name), file)
         print("%s -> %s" % (name, file))
     if missed:
-        print("Not a station name, so skipped: %s. Names that work: %s, custom" % (", ".join(missed), ", ".join(FULL)))
+        print("Not a station name, so skipped: %s. Names that work: %s, custom, spotify" % (", ".join(missed), ", ".join(FULL)))
 
 
 if __name__ == "__main__":

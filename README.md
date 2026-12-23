@@ -15,7 +15,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
 - **On Demand page** for podcasts and the album The Sniper of La Perle: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
-- **Song progress.** A seek bar under the song for game stations and Custom, with the time into the song and its length. On stations that play one long mix (Worldwide FM, The Vault Radio) the bar is for the song in the mix.
+- **Song progress.** A seek bar under the song for game stations, Custom and Spotify, with the time into the song and its length. On stations that play one long mix (Worldwide FM, The Vault Radio) the bar is for the song in the mix.
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
 - **Radio on with the engine off.** A middle click on the wheel, or B on a controller, turns the radio on or off, also in a car that isn't running.
@@ -25,6 +25,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
+- **Works with [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)**: its Spotify station is on the ring with its own icon, the song, the artists and a seek bar. While it plays, hold D-pad Left and press B for the next song or X for the previous one, as in that mod; to turn the radio off then, pick Radio Off at the bottom of the wheel. With `album_art = true` in its `vi_radio.toml`, the wheel shows the cover of the song instead of the icon, and the ring takes its color. Use it or GTA6 Custom Radio, not both: they add the same station.
 - **Your own look.** A background behind the wheel, a round or square wheel, spacing and logo size, a size for each line of text, seek bar shapes, and any part in the selected station's own color.
 - **The game's own menu sounds** and the blur of its radio menu, if you like.
 - **Presets** to switch between: round or square logos, in color or two-tone, and two after GTA V's wheel. Save your own too.
@@ -154,7 +155,7 @@ The scripts in `tools` need Python with `pip install pillow numpy fonttools`.
 python tools/extract_font.py path/to/mods/RadioWheel/font.ttf
 ```
 
-**Logos from pictures:** put pictures in a folder, each named after its station, like `Flash FM.png`, `flash.jpg` or `V-Rock.webp`, and `custom.png` for GTA6 Custom Radio's station. Any size works; pictures that aren't square are cut to their middle square. This makes every shape and color set at once, and lists any picture whose name it doesn't recognize:
+**Logos from pictures:** put pictures in a folder, each named after its station, like `Flash FM.png`, `flash.jpg` or `V-Rock.webp`, `custom.png` for GTA6 Custom Radio's station, and `spotify.png` to replace the Spotify station's icon. Any size works; pictures that aren't square are cut to their middle square. This makes every shape and color set at once, and lists any picture whose name it doesn't recognize:
 
 ```
 python tools/image_logo.py path/to/mods/RadioWheel/logos path/to/pictures
@@ -279,7 +280,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod), and the one on the podcast page |
+| `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod, Spotify's from Windows' media controls), and the one on the podcast page |
 | `SeekBarColor` | `station` | Same as `RingColor` | Color of the seek bars. `station`: the station's own color |
 | `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
 | `SeekBarLength` | 100 | 50 to 200 | How long the seek bars are. Their height stays as `SeekBarSize` sets it |
@@ -371,6 +372,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 
 - [x] Support all of the game's hidden radio stations
 - [x] Support custom radio stations that play your own music ([GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station))
+- [x] Spotify on the wheel ([GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)), with album covers
 - [x] Favorites, and hiding or reordering stations
 
 **Songs and podcasts**
