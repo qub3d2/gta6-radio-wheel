@@ -34,7 +34,7 @@ Place g_place;
 std::atomic<ULONGLONG> g_wanted{0};
 struct Asked {  // the cover, as the wheel wants it
     std::string dir;
-    bool round = true, color = true;
+    bool round = true, color = true, flip = false;
     ULONGLONG tick = 0, openTick = 0;
 };
 Asked g_asked;
@@ -82,6 +82,68 @@ void clearCovers(const std::string& dir) {
     FindClose(h);
 }
 
+// The cover in two tones for the black and white looks: light parts white, dark parts black, split where its own
+// brightness parts best (Otsu), as tools/two_tone_logos.py does with the logos. Worked out at four times the size, so
+// that the edges come out smooth. flip: light parts black, dark parts white.
+std::string twoTone(const std::string& rgba, bool flip) {
+    constexpr int N = spotify::kIcon, K = 4, W = N * K;
+    std::vector<float> light(N * N);
+    double count[256] = {}, all = 0;
+    for (int i = 0; i < N * N; ++i) {
+        auto p = reinterpret_cast<const unsigned char*>(rgba.data()) + 4 * static_cast<size_t>(i);
+        light[i] = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
+        const int level = (std::min)(static_cast<int>(light[i]), 255);
+        ++count[level];
+        all += level;
+    }
+    double under = 0, sum = 0, best = -1;
+    float cut = 0;
+    for (int level = 0; level < 255; ++level) {
+        under += count[level];
+        sum += count[level] * level;
+        const double over = N * N - under;
+        if (!under || !over) continue;
+        const double apart = sum / under - (all - sum) / over, score = under * over * apart * apart;
+        if (score > best) best = score, cut = level + 1.0f;
+    }
+    // up to the big size, and split there
+    std::vector<uint8_t> big(W * W);
+    const auto at = [&](int x, int y) { return light[(std::min)((std::max)(y, 0), N - 1) * N + (std::min)((std::max)(x, 0), N - 1)]; };
+    for (int y = 0; y < W; ++y) {
+        const float v = (y + 0.5f) / K - 0.5f + 1;  // + 1: rounds down left of the first pixel too
+        const int y0 = static_cast<int>(v) - 1;
+        const float fy = v - 1 - y0;
+        for (int x = 0; x < W; ++x) {
+            const float u = (x + 0.5f) / K - 0.5f + 1;
+            const int x0 = static_cast<int>(u) - 1;
+            const float fx = u - 1 - x0;
+            big[y * W + x] = (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy >= cut;
+        }
+    }
+    // the white pixels in a box, from sums over everything above and left
+    std::vector<int> sums((W + 1) * (W + 1));
+    const auto add = [&] {
+        for (int y = 0; y < W; ++y)
+            for (int x = 0, row = 0; x < W; ++x) sums[(y + 1) * (W + 1) + x + 1] = sums[y * (W + 1) + x + 1] + (row += big[y * W + x]);
+    };
+    const auto share = [&](int x0, int y0, int x1, int y1) {
+        x0 = (std::max)(x0, 0), y0 = (std::max)(y0, 0), x1 = (std::min)(x1, W), y1 = (std::min)(y1, W);
+        return static_cast<float>(sums[y1 * (W + 1) + x1] - sums[y0 * (W + 1) + x1] - sums[y1 * (W + 1) + x0] + sums[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    };
+    add();
+    for (int y = 0; y < W; ++y)  // specks out: each pixel goes with most of those around it
+        for (int x = 0; x < W; ++x) big[y * W + x] = share(x - 2, y - 2, x + 3, y + 3) > 0.5f;
+    add();
+    std::string out = rgba;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            float white = share(x * K - 1, y * K - 1, x * K + K + 1, y * K + K + 1);
+            if (flip) white = 1 - white;
+            for (int k = 0; k < 3; ++k) out[4 * (static_cast<size_t>(y) * N + x) + k] = static_cast<char>(static_cast<int>(white * 255 + 0.5f));
+        }
+    return out;
+}
+
 // Makes the wheel's picture of a cover. Each one has a file of its own, as ViceHook reads a file once.
 Cover makeCover(const std::string& bytes, const Asked& a) {
     Cover c;
@@ -91,9 +153,9 @@ Cover makeCover(const std::string& bytes, const Asked& a) {
     const uint32_t id = pngCrc(rgba);
     auto file = [&](bool color) {
         char name[64];
-        snprintf(name, sizeof name, "cover_%s_%08X.png", a.round ? color ? "round" : "round_bw" : color ? "square" : "square_bw", id);
+        snprintf(name, sizeof name, "cover_%s%s_%08X.png", a.round ? "round" : "square", color ? "" : a.flip ? "_wb" : "_bw", id);
         const std::string path = a.dir + name;
-        return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES || spotify::writeIcon(path, rgba, a.round, color) ? path : "";
+        return GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES || spotify::writeIcon(path, color ? rgba : twoTone(rgba, a.flip), a.round, color) ? path : "";
     };
     c.file = file(a.color);
     if (c.file.empty()) return c;
@@ -123,10 +185,11 @@ public:
             return;
         }
         none_ = 0;
-        if (now == bytes_ && a.round == round_ && a.color == color_) return;
+        if (now == bytes_ && a.round == round_ && a.color == color_ && a.flip == flip_) return;
         bytes_ = std::move(now);
         round_ = a.round;
         color_ = a.color;
+        flip_ = a.flip;
         show(makeCover(bytes_, a));
     }
 
@@ -137,7 +200,7 @@ private:
         ReleaseSRWLockExclusive(&g_lock);
     }
     std::string dir_, bytes_;
-    bool round_ = true, color_ = true;
+    bool round_ = true, color_ = true, flip_ = false;
     int none_ = 0;
 };
 
@@ -218,12 +281,13 @@ void want() {
     start();
 }
 
-void wantCover(const std::string& dir, bool round, bool color, bool open) {
+void wantCover(const std::string& dir, bool round, bool color, bool whiteOnBlack, bool open) {
     const ULONGLONG now = GetTickCount64();
     AcquireSRWLockExclusive(&g_lock);
     g_asked.dir = dir;
     g_asked.round = round;
     g_asked.color = color;
+    g_asked.flip = whiteOnBlack;
     g_asked.tick = now;
     if (open) g_asked.openTick = now;
     ReleaseSRWLockExclusive(&g_lock);

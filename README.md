@@ -25,7 +25,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. Its logo is [made like the others](#logos-and-the-games-font).
-- **Works with [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)**: its Spotify station is on the ring with its own icon, the song, the artists and a seek bar. While it plays, hold D-pad Left and press B for the next song or X for the previous one, as in that mod; to turn the radio off then, pick Radio Off at the bottom of the wheel. With `album_art = true` in its `vi_radio.toml`, the wheel shows the cover of the song instead of the icon, and the ring takes its color. Use it or GTA6 Custom Radio, not both: they add the same station.
+- **Works with [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)**: its Spotify station is on the ring with its own icon, the song, the artists and a seek bar. While it plays, hold D-pad Left and press B for the next song or X for the previous one, as in that mod; to turn the radio off then, pick Radio Off at the bottom of the wheel. With `album_art = true` in its `vi_radio.toml`, the wheel shows the cover of the song instead of the icon, and the ring takes its color. With Color Logos off the covers are two-tone as well, black on white or white on black. Use it or GTA6 Custom Radio, not both: they add the same station.
 - **Your own look.** A background behind the wheel, a round or square wheel, spacing and logo size, a size for each line of text, seek bar shapes, and any part in the selected station's own color.
 - **The game's own menu sounds** and the blur of its radio menu, if you like.
 - **Presets** to switch between: round or square logos, in color or two-tone, and two after GTA V's wheel. Save your own too.
@@ -226,6 +226,7 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 |---|---|---|---|
 | `LogoShape` | `round` | `round`, `square` | Shape of the logos |
 | `LogoColor` | `color` | `color`, `bw` | Logos in color, or in black and white |
+| `CoverWhiteOnBlack` | `no` | `yes`, `no` | *White on Black Covers* in the menus: Spotify's album covers with `LogoColor=bw`. `no`: light parts white, dark parts black. `yes`: the other way around |
 | `UnselectedOpacity` | 35 | 0 to 100 | How solid the other stations' logos are |
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |

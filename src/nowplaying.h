@@ -13,7 +13,8 @@ void want();
 bool time(float& at, float& len);
 // The cover of Spotify's song is wanted, as a picture cut to the wheel's shape in this folder (with a trailing
 // backslash). open: the wheel is on screen, so a new song's shows within half a second; otherwise within two.
-void wantCover(const std::string& dir, bool round, bool color, bool open);
+// Without color the cover is in two tones; whiteOnBlack: light parts black, dark parts white.
+void wantCover(const std::string& dir, bool round, bool color, bool whiteOnBlack, bool open);
 struct Cover {
     std::string file;   // empty: the song has none, or it isn't read yet
     uint32_t rgb = 0;   // its main colour

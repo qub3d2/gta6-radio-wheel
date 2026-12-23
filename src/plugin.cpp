@@ -1462,7 +1462,7 @@ const char* const kSpotifyFile = "spotify.png";
 // wanted; open: the wheel is on screen.
 nowplaying::Cover spotifyCover(bool open) {
     if (!spotify::covers()) return {};
-    nowplaying::wantCover(g_dir + "RadioWheel\\", g_on[kRound], g_on[kColor], open);
+    nowplaying::wantCover(g_dir + "RadioWheel\\", g_on[kRound], g_on[kColor], g_on[kCoverFlip], open);
     const nowplaying::Cover c = nowplaying::cover();
     static std::string shown;
     if (c.file != shown) {
