@@ -55,9 +55,16 @@ img = Image.fromarray(np.clip(np.asarray(img) + grain, 0, 255).astype(np.uint8))
 # and the picture shouldn't make it look like a part of the wheel
 cx, cy, R = 322 * S, 360 * S, 222 * S
 
-# the diagonal that splits the wheel: 255 above and right of it (colour logos), 0 below and left (two-tone)
-yy, xx = np.mgrid[0:H, 0:W]
-side = Image.fromarray((np.clip(((xx - cx) - (yy - cy)) / math.sqrt(2) / S + 0.5, 0, 1) * 255).astype(np.uint8))
+def colour_part(x0, y0, size):
+    """The diagonal that splits the wheel, on one logo: 255 above and right of it (colour), 0 below and left (two-tone).
+    A logo it runs through is split through its own middle."""
+    off = ((x0 + size / 2 - cx) - (y0 + size / 2 - cy)) / math.sqrt(2)
+    if abs(off) < size / 2:
+        off = 0
+    yy, xx = np.mgrid[0:size, 0:size] + 0.5 - size / 2
+    return Image.fromarray((np.clip(((xx - yy) / math.sqrt(2) + off) / S + 0.5, 0, 1) * 255).astype(np.uint8))
+
+
 names = list(cut_logos.HASH)
 files = [os.path.join(logos, "%08x.png" % cut_logos.HASH[n]) for n in names]
 have = [(n, f) for n, f in zip(names, files) if os.path.exists(f)]
@@ -84,7 +91,7 @@ for order in (0, 1):  # the one that plays last, over its neighbours
                 img = ImageChops.add(img, ImageEnhance.Brightness(blurred(ring, radius)).enhance(k))
             ImageDraw.Draw(img).ellipse((x0 - e, y0 - e, x0 + size + e, y0 + size + e), outline=(255, 226, 246), width=4 * S)
         # colour above the diagonal, two-tone below it
-        part = side.crop((x0, y0, x0 + size, y0 + size))
+        part = colour_part(x0, y0, size)
         img.paste(logo, (x0, y0), ImageChops.multiply(logo.getchannel("A"), part))
         mono = os.path.join(logos + "_bw", os.path.basename(path))
         mono = Image.open(mono).convert("RGBA").resize((size, size), Image.LANCZOS) if os.path.exists(mono) else logo
