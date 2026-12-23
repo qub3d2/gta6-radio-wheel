@@ -51,14 +51,9 @@ img = Image.fromarray((np.asarray(bg) * shade).astype(np.uint8))
 grain = np.random.default_rng(6).normal(0, 2.2, (H, W, 1))
 img = Image.fromarray(np.clip(np.asarray(img) + grain, 0, 255).astype(np.uint8))
 
-# the wheel: a dark glass disc, the logos on a ring, the one that plays larger with a neon ring
+# the wheel: the logos on a ring, the one that plays larger with a neon ring. No background behind it: that is a setting,
+# and the picture shouldn't make it look like a part of the wheel
 cx, cy, R = 322 * S, 360 * S, 222 * S
-disc = Image.new("L", (W, H), 0)
-ImageDraw.Draw(disc).ellipse((cx - R - 62 * S, cy - R - 62 * S, cx + R + 62 * S, cy + R + 62 * S), fill=82)
-ImageDraw.Draw(disc).ellipse((cx - R + 58 * S, cy - R + 58 * S, cx + R - 58 * S, cy + R - 58 * S), fill=102)
-img = Image.composite(Image.new("RGB", (W, H), (12, 13, 20)), img, blurred(disc, 3))
-d = ImageDraw.Draw(img)
-d.ellipse((cx - R - 62 * S, cy - R - 62 * S, cx + R + 62 * S, cy + R + 62 * S), outline=(86, 90, 104), width=S)
 
 # the diagonal that splits the wheel: 255 above and right of it (colour logos), 0 below and left (two-tone)
 yy, xx = np.mgrid[0:H, 0:W]
@@ -95,23 +90,19 @@ for order in (0, 1):  # the one that plays last, over its neighbours
         mono = Image.open(mono).convert("RGBA").resize((size, size), Image.LANCZOS) if os.path.exists(mono) else logo
         img.paste(mono, (x0, y0), ImageChops.multiply(mono.getchannel("A"), ImageChops.invert(part)))
 
-# the split, as a thin line across the ring on both sides of the middle
-far, near = (R + 62 * S) / math.sqrt(2), (R - 58 * S) / math.sqrt(2)
+# the middle: station, artist, song, and the seek bar, with the wheel's black outline round the text
 d = ImageDraw.Draw(img)
-for a, b in ((-far, -near), (near, far)):
-    d.line((cx + a, cy + a, cx + b, cy + b), fill=(150, 154, 168), width=S)
-
-# the middle: station, artist, song, and the seek bar
-d = ImageDraw.Draw(img)
+edge = dict(stroke_width=round(2 * S), stroke_fill=(0, 0, 0))
 d.text((cx, cy - 58 * S), "V-ROCK", font=font(34, 700, 78), fill=(255, 255, 255), anchor="mm", stroke_width=round(2.5 * S), stroke_fill=(0, 0, 0))
-d.text((cx, cy - 20 * S), "CHRISTOPHER CROSS", font=font(23, 600, 78), fill=(236, 238, 244), anchor="mm")
-d.text((cx, cy + 9 * S), "Ride Like The Wind", font=font(22, 400, 82), fill=(190, 194, 206), anchor="mm")
+d.text((cx, cy - 20 * S), "CHRISTOPHER CROSS", font=font(23, 600, 78), fill=(236, 238, 244), anchor="mm", **edge)
+d.text((cx, cy + 9 * S), "Ride Like The Wind", font=font(22, 400, 82), fill=(222, 225, 234), anchor="mm", **edge)
 bw, bh, by = 190 * S, 7 * S, cy + 46 * S
+d.rounded_rectangle((cx - bw / 2 - 2 * S, by - bh / 2 - 2 * S, cx + bw / 2 + 2 * S, by + bh / 2 + 2 * S), radius=bh / 2 + 2 * S, fill=(0, 0, 0))
 d.rounded_rectangle((cx - bw / 2, by - bh / 2, cx + bw / 2, by + bh / 2), radius=bh / 2, fill=(70, 72, 84))
 d.rounded_rectangle((cx - bw / 2, by - bh / 2, cx - bw / 2 + bw * 0.62, by + bh / 2), radius=bh / 2, fill=RED)
 tf = font(15, 500, 85)
-d.text((cx - bw / 2, by + 20 * S), "2:36", font=tf, fill=(170, 174, 188), anchor="lm")
-d.text((cx + bw / 2, by + 20 * S), "4:12", font=tf, fill=(170, 174, 188), anchor="rm")
+d.text((cx - bw / 2, by + 20 * S), "2:36", font=tf, fill=(222, 225, 234), anchor="lm", **edge)
+d.text((cx + bw / 2, by + 20 * S), "4:12", font=tf, fill=(222, 225, 234), anchor="rm", **edge)
 
 # the words
 tx = 690 * S
