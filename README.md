@@ -37,6 +37,10 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 |---|---|
 | ![Podcast page with The Safe Trap selected, its episode title and a seek bar](docs/images/on-demand.jpg) | ![The wheel open while walking, with Back Country Radio selected](docs/images/on-foot.jpg) |
 
+| Album covers from Spotify | Black and white logos, on foot |
+|---|---|
+| ![The cover of a Danger Mouse and Black Thought album on the wheel, with a green ring and seek bar](docs/images/album-cover.jpg) | ![The cover of a Gang Starr album in black and white on the wheel, with an orange ring and seek bar](docs/images/album-cover-black-and-white.jpg) |
+
 | A station unlocked later in the story |
 |---|
 | ![Thrillbilly Mud Club Radio on the wheel](docs/images/extra-station.jpg) |
