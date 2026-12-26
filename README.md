@@ -10,6 +10,13 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 > **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel works without them (numbered or named badges, and a plain font), and you can [make them from your own copy](#logos-and-the-games-font).
 
+**Enjoying the wheel?** Two clicks help other players find it:
+
+- ⭐ **Star this project** with the Star button at the top of this page.
+- 👍 **Like it on PortWatch**, on [the Radio Wheel page](https://portwatch-vi.xyz/mods/#radio-wheel).
+
+**Tried it on your build?** Say whether it works with the **Did it work?** button on [PortWatch](https://portwatch-vi.xyz/mods/#radio-wheel), also when it does. That shows everyone which builds it runs on. More under [Compatibility](#compatibility).
+
 ## Features
 
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
@@ -98,11 +105,12 @@ Use it in story mode only.
 
 ## Compatibility
 
-Tested on 2026-12-21 with Radio Wheel 0.11.2 and ViceHook 0.15.0 and 0.16.0, on an RTX 4070. The test starts each build, sits the player in a car, opens the wheel, reads the station name and song, switches station and turns the radio off and on.
+Tested on an RTX 4070: vodka 0.9.2 and Vodka Continued on 2026-12-26 with Radio Wheel 0.12.1, the others on 2026-12-21 with Radio Wheel 0.11.2 and ViceHook 0.15.0 and 0.16.0. The test starts each build, sits the player in a car, opens the wheel, reads the station name and song, switches station and turns the radio off and on.
 
 | Build | Version tested | Result | Mods folder |
 |---|---|---|---|
-| vodka | 0.8.1 | works | `mods` next to `vodka.exe` |
+| [Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) | 1.1.1 | works, with ViceHook 0.33.0 and Kerosene 0.15.0; also with [VISE](https://github.com/letilav0/VISE) 1.0.1 installed | `mods` next to `vodka-continued.exe` |
+| vodka | 0.8.1, 0.9.2 | works | `mods` next to `vodka.exe` |
 | vodka-rdna | 1.4.2 | works | `mods` next to `vodka.exe` |
 | Larp More Better | 0.6.3 | works | `bin\mods` |
 | Larpcity (Community CNF-Larp) | 1.3.1 | works | `mods` |
@@ -110,7 +118,7 @@ Tested on 2026-12-21 with Radio Wheel 0.11.2 and ViceHook 0.15.0 and 0.16.0, on 
 | VIctory - SandBar | source 2744906 | works; the mouse may turn the camera while the wheel is open | `%LOCALAPPDATA%\victory\mods` |
 | VIctory - Bogdy | 3.0.0 | the plugin loads with the ViceHook it ships; not tested in game, as that build only runs on AMD cards | `mods` next to `victory-amd.exe` |
 
-Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you run the wheel on one of them, or on a build not named here, please open an issue and say how it went, with `RadioWheel.log`.
+Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you run the wheel on one of them, on a newer version, or on a build not named here, please say how it went with the **Did it work?** button on [PortWatch](https://portwatch-vi.xyz/mods/#radio-wheel). You need to be logged in there and to have sent a Lab report for that build. If something is wrong, please also open an issue here with your `RadioWheel.log`.
 
 ## Install
 
