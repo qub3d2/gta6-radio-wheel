@@ -30,10 +30,12 @@
 #include "ring.h"
 #include "seekbar.h"
 #include "wheelshape.h"
+#include "lang.h"
 #include "settings.h"
 #include "stations.h"
 #include "radiolink.h"
 #include "nowplaying.h"
+#include "gamelogos.h"
 #include "spotify.h"
 #include "natives.h"
 
@@ -307,6 +309,8 @@ void loadSettings() {
         iniSet("RadioWheel", "TextEffect", effectFromOutline(iniGet("RadioWheel", "TextOutline", "")));
     for (int i = 0; i < kLookTexts; ++i)
         if (iniGet("RadioWheel", kLookText[i], "").empty()) iniSet("RadioWheel", kLookText[i], kLookTextDef[i]);
+    if (iniGet("RadioWheel", "GameFolder", "").empty()) iniSet("RadioWheel", "GameFolder", "auto");  // where the logos are read from
+    if (iniGet("RadioWheel", "Language", "").empty()) iniSet("RadioWheel", "Language", "auto");  // of the settings pages
     int k = keyFromName(iniGet("RadioWheel", "Key", "Z"));
     g_key = k ? k : 'Z';
     g_mouseScale = static_cast<float>(atof(iniGet("RadioWheel", "MouseScale", "1.0").c_str()));
@@ -394,16 +398,33 @@ const Site kSites[] = {
     {0x24323AF, {0x8B, 0x86, 0x00, 0x02, 0x00, 0x00, 0x83, 0xF8, 0x01, 0x74, 0x09, 0x83, 0xF8, 0x02, 0x75, 0x0C,
                  0x31, 0xC0, 0xEB, 0x02, 0xB0, 0x01, 0x88, 0x86, 0xD7, 0x03, 0x00, 0x00}},
 };
+// The game's own ways to add a request to an emitter's lists (emitter, record, 0), used when a list is still empty. Apart
+// from the sites above, so that a game copy where another mod has changed these still switches the usual way.
+const Site kAddStation = {0x173BD90, {0x48, 0x83, 0xEC, 0x38, 0x4C, 0x8B, 0x4A, 0x10, 0x48, 0x8D, 0x44, 0x24, 0x20,
+                                      0x48, 0x81, 0xC1, 0x90, 0x02, 0x00, 0x00, 0x4C, 0x89, 0x48, 0x10}};
+const Site kAddOnOff = {0xFCE150, {0x48, 0x83, 0xEC, 0x38, 0x44, 0x8B, 0x4A, 0x10, 0x48, 0x8D, 0x44, 0x24, 0x20,
+                                   0x48, 0x81, 0xC1, 0xB0, 0x02, 0x00, 0x00, 0x44, 0x89, 0x48, 0x10}};
+// The audio lock the game's radio natives hold meanwhile, at kAudioLock. kLocking is the start of one of them
+// (turn the player's radio on), whose bytes name both the lock and the function that takes it.
+constexpr uint32_t kAudioLock = 0xAAD44E0, kTakeLock = 0x4B40;
+const Site kLocking = {0x4BFA6D0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x35, 0x48,
+                                   0x8D, 0x3D, 0xFA, 0x9D, 0xED, 0x05, 0x48, 0x89, 0xF9, 0xE8, 0x52, 0xA4, 0x40, 0xFB}};
+const Site kFreeLock = {0x4D9DAB0, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00,
+                                    0xFF, 0xFF, 0xFF, 0xFF, 0x44, 0x8D, 0x48, 0xFF, 0x48, 0x89, 0xC2, 0x4D, 0x09, 0xC1}};
 
 unsigned char* g_base;
 bool g_sitesOk;
+
+bool siteOk(const Site& s) {
+    unsigned char* p = g_base + s.rva;
+    return readable(p, s.code.size()) && memcmp(p, s.code.data(), s.code.size()) == 0;
+}
 
 bool checkSites() {
     g_base = static_cast<unsigned char*>(getGameBase());
     if (!g_base) return false;
     for (auto& s : kSites) {
-        unsigned char* p = g_base + s.rva;
-        if (!readable(p, s.code.size()) || memcmp(p, s.code.data(), s.code.size()) != 0) {
+        if (!siteOk(s)) {
             logf("code at rva 0x%X isn't build 1.0.2.1's: switching is off", s.rva);
             return false;
         }
@@ -433,9 +454,12 @@ bool inRadioVehicle();
 
 // Finds the emitter to use, the one the player hears or on foot always the headphones' (the one heard turns into the
 // last vehicle's when the headphones' radio is off), and the station object for `target`.
+bool g_selfNoRadio = false;  // the self-test's stand-in for a vehicle whose radio isn't there yet
+
 bool findRadio(int target, Radio& r) {
+    r = {};
     unsigned char* g = audioGlobal();
-    if (!g) return false;
+    if (!g || g_selfNoRadio) return false;
     uint32_t handle = *reinterpret_cast<uint32_t*>(g + 0xFA0);
     void* ref = *reinterpret_cast<void**>(g + 0xFA8);
     r.personal = reinterpret_cast<LookupFn>(g_base + 0x4FD45B0)(handle, ref);
@@ -477,6 +501,42 @@ Entry firstEntry(unsigned char* e, size_t countOff, size_t listOff, size_t size)
     auto list = *reinterpret_cast<unsigned char**>(e + listOff);
     if (!n || n > 64 || !list || !readable(list, size)) return {nullptr};
     return {list};
+}
+
+// Adds a request the way the game's radio list does: priority 8, for the player (the number at audio global +0xF54), to be
+// kept. A radio that has had no station asked of it yet has an empty list, and there the wheel has nothing to rewrite.
+// The game sorts the list, grows it if need be and gives the request its time (sequence -1 = now).
+struct StationRequest {
+    unsigned char* station;
+    uint32_t seq, owner;
+    int32_t priority;
+    unsigned char flag, kept;
+};
+struct OnOffRequest {
+    int32_t value;  // 1 on, 2 off
+    uint32_t seq, owner;
+    int32_t priority;
+    unsigned char flag, kept;
+};
+static_assert(sizeof(StationRequest) == 0x18 && sizeof(OnOffRequest) == 0x14);
+
+bool addRequest(const Radio& r, int onOff) {  // onOff 0: the station of `r`
+    unsigned char* g = audioGlobal();
+    const Site& s = onOff ? kAddOnOff : kAddStation;
+    if (!g || !siteOk(s) || !siteOk(kLocking) || !siteOk(kFreeLock) || (!onOff && !r.station)) return false;
+    using LockFn = void(__fastcall*)(void*);
+    void* const lock = g_base + kAudioLock;
+    const uint32_t player = *reinterpret_cast<uint32_t*>(g + 0xF54);
+    reinterpret_cast<LockFn>(g_base + kTakeLock)(lock);
+    if (onOff) {
+        OnOffRequest q{onOff, 0xFFFFFFFF, player, 8, 0, 1};
+        reinterpret_cast<void(__fastcall*)(unsigned char*, OnOffRequest*, char)>(g_base + s.rva)(r.emitter, &q, 0);
+    } else {
+        StationRequest q{r.station, 0xFFFFFFFF, player, 8, 0, 1};
+        reinterpret_cast<void(__fastcall*)(unsigned char*, StationRequest*, char)>(g_base + s.rva)(r.emitter, &q, 0);
+    }
+    reinterpret_cast<LockFn>(g_base + kFreeLock.rva)(lock);
+    return true;
 }
 
 bool radioOn(const Radio& r) { return r.emitter[0x3D7] != 0; }
@@ -535,29 +595,58 @@ struct Asked {
     bool touchOn, touchSt;
 };
 
-// Asks the game for a station, or for the radio off, and returns at once. False: it couldn't be asked.
+// A pick made while the vehicle's radio isn't there: the game may have no emitter for the vehicle for some seconds (the
+// lookup at rva 0x4FD4560 then finds none). It is kept and asked for once the radio has been there for half a second, so
+// that the game's own start of the radio comes first. Dropped with another pick, another vehicle or on foot.
+struct {
+    int target;
+    ULONGLONG until, readyAt;  // until 0: nothing waits
+    Vehicle vehicle;
+} g_later{};
+
+// The station picked last, though the radio may not be on it yet; else the one heard.
+int wantedStation() { return g_later.until ? g_later.target : heardStation(); }
+
+// Asks the game for a station, or for the radio off, and returns at once. False: it couldn't be asked, or not yet.
 bool ask(int target, Asked& a) {
     a = {};
+    g_later = {};
     if (g_method == 1) {
-        showNotification("Radio Wheel: switching didn't work on this game (see RadioWheel.log)");
+        showNotification(tr("Radio Wheel: switching didn't work on this game (see RadioWheel.log)"));
         return false;
     }
     if (!g_sitesOk) {
-        showNotification("Radio Wheel: this game build's radio code isn't the one it knows");
+        showNotification(tr("Radio Wheel: this game build's radio code isn't the one it knows"));
         return false;
     }
     Radio r;
     if (!findRadio(target, r)) {
-        logf("tune to %d: the radio or that station wasn't found", target);
+        const Ped me = PLAYER::PLAYER_PED_ID();
+        const bool wait = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
+        logf("tune to %d: the radio or that station wasn't found (own radio %p, radio heard %p, station %p), %s", target,
+             static_cast<void*>(r.personal), static_cast<void*>(r.emitter), static_cast<void*>(r.station),
+             wait ? "waiting for it" : "on foot");
+        if (wait) g_later = {target, GetTickCount64() + 30000, 0, PED::GET_VEHICLE_PED_IS_USING(me, FALSE)};
+        else showNotification(tr("Radio Wheel: the station didn't change (see RadioWheel.log)"));
         return false;
     }
     Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
     Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
-    if (!st.rec || !on.rec) {
-        logf("tune to %d: a request list is empty (station %p, on/off %p)", target, static_cast<void*>(st.rec),
-             static_cast<void*>(on.rec));
-        return false;
+    const bool needStation = target != kOff && !st.rec, needOnOff = !on.rec;
+    if (needStation || needOnOff) {
+        a.from = heardStation();
+        const bool ok = (!needOnOff || addRequest(r, target == kOff ? 2 : 1)) && (!needStation || addRequest(r, 0));
+        logf("tune to %d: %s%s%s list was empty, %s", target, needStation ? "the station" : "", needStation && needOnOff ? " and " : "",
+             needOnOff ? "the on/off" : "", ok ? "request added" : "and this game copy's code to add to it isn't the one the wheel knows");
+        if (!ok) {
+            showNotification(tr("Radio Wheel: the station didn't change (see RadioWheel.log)"));
+            return false;
+        }
+        st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
+        on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
+        if ((target != kOff && !st.rec) || !on.rec) return false;
     }
+    if (target == kOff && !st.rec) st.rec = on.rec;  // not read below: turning off asks no station
     a.station = reinterpret_cast<unsigned char**>(st.rec);
     a.stSeq = reinterpret_cast<uint32_t*>(st.rec + 8);
     a.onValue = reinterpret_cast<int32_t*>(on.rec);
@@ -628,7 +717,7 @@ void tuneTo(int target) {
             g_method = 2;
             iniSet("RadioWheel", "Method", "list");
             logf("the station is now %d: switching works", target);
-            showNotification("Radio Wheel: ready");
+            showNotification(tr("Radio Wheel: ready"));
         }
         return;
     }
@@ -647,11 +736,37 @@ void tuneTo(int target) {
     if (learning && target != kOff && now == from) {
         g_method = 1;
         iniSet("RadioWheel", "Method", "none");
-        showNotification("Radio Wheel: switching didn't work (see RadioWheel.log)");
+        showNotification(tr("Radio Wheel: switching didn't work (see RadioWheel.log)"));
     } else if (now != target) {
-        showNotification(target == kOff ? "Radio Wheel: the radio didn't turn off (see RadioWheel.log)"
-                                        : "Radio Wheel: the station didn't change (see RadioWheel.log)");
+        showNotification(tr(target == kOff ? "Radio Wheel: the radio didn't turn off (see RadioWheel.log)" : "Radio Wheel: the station didn't change (see RadioWheel.log)"));
     }
+}
+
+// Each frame with the wheel closed: the pick that waits for the radio.
+void laterTick() {
+    if (!g_later.until) return;
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    const int target = g_later.target;
+    if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) || PED::GET_VEHICLE_PED_IS_USING(me, FALSE) != g_later.vehicle) {
+        logf("tune to %d: no longer in that vehicle, dropped", target);
+        g_later = {};
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    Radio r;
+    if (!inRadioVehicle() || !findRadio(target, r)) {
+        g_later.readyAt = 0;
+        if (now < g_later.until) return;
+        logf("tune to %d: still no radio after 30 seconds, dropped", target);
+        g_later = {};
+        showNotification(tr(target == kOff ? "Radio Wheel: the radio didn't turn off (see RadioWheel.log)" : "Radio Wheel: the station didn't change (see RadioWheel.log)"));
+        return;
+    }
+    if (!g_later.readyAt) g_later.readyAt = now;
+    if (now - g_later.readyAt < 500) return;
+    g_later = {};
+    logf("tune to %d: the radio is there now", target);
+    if (heardStation() != target) tuneTo(target);
 }
 
 // ---- mouse capture -----------------------------------------------------------------------------------------
@@ -771,6 +886,7 @@ void podSave();
 
 #include "soundprobe.h"
 #include "menusound.h"
+#include "muffle.h"
 #include "controlprobe.h"
 #include "padreader.h"
 #include "srcblock.h"
@@ -781,7 +897,9 @@ void onUnload() {
     padreader::stop();
     srcblock::releaseAll(g_base);
     nowplaying::stop();
+    gamelogos::stop();
     podSave();
+    muffle::frame(false);
     slowDown(false);
     stopFilter();
     releaseCamera();
@@ -1348,7 +1466,7 @@ std::string podTextOf(int ep, char kind) {  // 'S': the episode's title, 'A': th
 
 std::string offLabel() {
     std::string t = gameText(kTurnOffText);
-    return t.empty() ? "Radio off" : t;
+    return t.empty() ? tr("Radio off") : t;
 }
 
 std::string stationLabel(int i) {
@@ -1532,6 +1650,16 @@ uint32_t stationRgb(const Slot& s) {
     return g_ringKnown[s.file] = rgb;
 }
 
+// Logos the wheel makes from the game's files (gamelogos.h) show up by themselves, as logoFile() tries again; the ring
+// colours found before they were there are forgotten.
+void logoNews() {
+    static int known = 0;
+    for (std::string line; gamelogos::news(&line);) logf("%s", line.c_str());
+    if (gamelogos::written() == known) return;
+    known = gamelogos::written();
+    g_ringKnown.clear();
+}
+
 // ViceHook decodes an image when it is first drawn and keeps the last 64 decoded, Kerosene's and other plugins' among
 // them, so opening the wheel could stall while two dozen logos were read again. This has the logos decoded ahead, on
 // ViceHook's worker thread (preloadTextures, ViceHook 0.11 or so and later; without it nothing changes). Called now
@@ -1558,6 +1686,20 @@ void warmLogos() {
 // own where that can't draw it. size: the em, as a fraction of window height; room: its longest width, likewise.
 // align: 0 centred on x, -1 from x to the right, 1 up to x.
 // plain: with the plain outline whatever TextEffect says, as the lines of controls are.
+// Fonts that come with every Windows, for letters neither the chosen font nor the game's has.
+const std::vector<WheelFont>& worldFonts() {
+    static const std::vector<WheelFont> all = [] {
+        std::vector<WheelFont> v;
+        for (const char* name : {"Segoe UI Semibold", "Microsoft YaHei UI", "Microsoft YaHei"}) {
+            WheelFont f;
+            if (!findFont(g_dir + "RadioWheel\\", name, &f)) continue;
+            if (strstr(name, "YaHei")) f.style = Gdiplus::FontStyleBold, f.tag += "b";  // as heavy as the game's
+            v.push_back(f);
+        }
+        return v;
+    }();
+    return all;
+}
 void wheelText(const std::string& t, float x, float y, float size, float room, float opacity, int align = 0, bool plain = false) {
     struct Line {
         TextImage image;
@@ -1584,6 +1726,9 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
         l.image = render(dir, g_font, t, em, most, g_textRgb, fx);
         if (l.image.path.empty() && !g_font.tag.empty())  // a character the chosen font doesn't have
             l.image = render(dir, gameFont(dir), t, em, most, g_textRgb, fx);
+        if (l.image.path.empty() && render == renderHint)  // Russian or Chinese controls: in one of Windows' fonts, to keep the icons
+            for (const WheelFont& f : worldFonts())
+                if (l.image.path.empty()) l.image = render(dir, f, t, em, most, g_textRgb, fx);
         if (!l.image.path.empty()) l.tex = createTexture(l.image.path.c_str());
         l.tried = GetTickCount64();
     }
@@ -1738,19 +1883,19 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
             const std::string next = pad ? padIcon(g_pad.name[2]) : keyIcon(g_podKeyName[kNextKey]);
             const std::string keys = prev.empty() ? next : next.empty() ? prev : prev + " / " + next;
             if (!keys.empty())
-                hints.push_back(keys + (prev.empty() ? ": Next Episode (" : next.empty() ? ": Previous Episode (" : ": Episode (") +
-                                std::to_string(n + 1) + " of " + std::to_string(all.size()) + ")");
+                hints.push_back(keys + tr(prev.empty() ? ": Next Episode (" : next.empty() ? ": Previous Episode (" : ": Episode (") +
+                                std::to_string(n + 1) + tr(" of ") + std::to_string(all.size()) + ")");
         }
         const std::string play = pad ? padIcon(g_pad.name[4]) : keyIcon(g_podKeyName[kPlayKey]);
         std::string skip = pad ? padIcon(g_pad.name[5]) + " / " + padIcon(g_pad.name[6]) : mouseIcon('R') + " / " + mouseIcon('L');
         if (pad && (g_pad.name[5].empty() || g_pad.name[6].empty())) skip = padIcon(g_pad.name[5]) + padIcon(g_pad.name[6]);
-        std::string line = play.empty() ? "" : play + (playing ? ": Pause" : ": Play");
-        if (len > 0 && !skip.empty()) line += (line.empty() ? "" : "     ") + skip + ": Skip";
+        std::string line = play.empty() ? "" : play + tr(playing ? ": Pause" : ": Play");
+        if (len > 0 && !skip.empty()) line += (line.empty() ? "" : "     ") + skip + tr(": Skip");
         if (!line.empty()) hints.push_back(line);
     }
     controls->insert(controls->begin(), hints.begin(), hints.end());
     hints.clear();
-    if (g_podMem[ep].done) hints.push_back("Finished");
+    if (g_podMem[ep].done) hints.push_back(tr("Finished"));
     const bool seek = len > 0 && g_on[kSeekBar];
     const float bar = seek ? seekRoom() : 0, hint = fine * 1.25f;
     // y: the top of what comes next
@@ -1814,7 +1959,7 @@ std::vector<std::string> customKeysNow(bool pad) {
                                          {"scrub_fwd", "Seek Forward"}, {"scrub_back", "Seek Back"}, {"vol_up", "Volume Up"}, {"vol_down", "Volume Down"},
                                          {"next_source", "Next Source"}, {"prev_source", "Previous Source"}};
     for (auto& c : one)
-        if (const std::string k = get((std::string(p) + c[0]).c_str()); !k.empty()) parts.push_back(comboIcons(pad, k) + ": " + c[1]);
+        if (const std::string k = get((std::string(p) + c[0]).c_str()); !k.empty()) parts.push_back(comboIcons(pad, k) + ": " + tr(c[1]));
     std::vector<std::string> lines;
     for (size_t i = 0; i < parts.size(); i += 3) {
         std::string l;
@@ -1984,7 +2129,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
     if (len > 0) seekBar(cx, y + bar / 2, room, at, len, g_seekRing ? stationRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
 }
 
-// Slow motion while the wheel is open. At 100 % the game's speed is never touched, so it stays as another mod set it.
+// Slow motion while the wheel is open. At 100 % the game's speed isn't touched, so it stays as another mod set it.
 void slowDown(bool on) {
     const bool want = on && g_num[kGameSpeed] < 0.995f;
     if (want) MISC::SET_TIME_SCALE(g_num[kGameSpeed]);
@@ -2343,8 +2488,13 @@ void selfScene() {
             const Entity what = riding ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : me;
             Vector3 at{};
             at.x = x, at.y = y, at.z = deg;
+            ENTITY::FREEZE_ENTITY_POSITION(what, TRUE);  // until the ground there is in
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(what, at, FALSE, FALSE, FALSE, 0.0f);
-            WAIT(1500);
+            for (int i = 0; i < 20; ++i) {
+                STREAMING::REQUEST_COLLISION_AT_COORD(at);
+                WAIT(500);
+            }
+            ENTITY::FREEZE_ENTITY_POSITION(what, FALSE);
             if (riding) VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(what, FALSE, 0, FALSE);
             WAIT(1500);
             const Vector3 now = ENTITY::GET_ENTITY_COORDS(what, TRUE);
@@ -2401,6 +2551,17 @@ void selfShow() {
     if (there != shown) g_selfOpen = shown = there;
 }
 
+// For the test: the lists of an emitter that has had no request yet, as the game makes them.
+void selfEmptyLists(bool station, bool onOff) {
+    Radio r;
+    if (!siteOk(kLocking) || !siteOk(kFreeLock) || !findRadio(0, r)) return;
+    using LockFn = void(__fastcall*)(void*);
+    reinterpret_cast<LockFn>(g_base + kTakeLock)(g_base + kAudioLock);
+    if (station) memset(r.emitter + 0x290, 0, 16);
+    if (onOff) memset(r.emitter + 0x2B0, 0, 16);
+    reinterpret_cast<LockFn>(g_base + kFreeLock.rva)(g_base + kAudioLock);
+}
+
 void selfTest() {
     static const bool armed = GetFileAttributesA((g_dir + "RadioWheel\\selftest.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
     static int step = armed ? 0 : -1;
@@ -2425,13 +2586,16 @@ void selfTest() {
         return;
     }
     if (step == 1) {
+        selfScene();
         logf("selftest: start, game base %p", static_cast<void*>(g_base));
         check(g_sitesOk, "the radio code is build 1.0.2.1's");
         unsigned char* g = g_sitesOk ? audioGlobal() : nullptr;
         check(g != nullptr, "audio global found");
         const int unlocked = AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS();
         logf("selftest: %d stations unlocked, %u in the game's list", unlocked, g ? *reinterpret_cast<uint32_t*>(g + 0x840) : 0);
-        if (!inRadioVehicle()) {  // on foot the radio is only there with headphones in: take the nearest vehicle's seat
+        if (!inRadioVehicle() && INTERIOR::GET_INTERIOR_FROM_ENTITY(PLAYER::PLAYER_PED_ID()) != 0) {
+            logf("selftest: indoors, stays on foot");  // seating the player from in there crashes the game
+        } else if (!inRadioVehicle()) {  // on foot the radio is only there with headphones in: take the nearest vehicle's seat
             const Ped me = PLAYER::PLAYER_PED_ID();
             bool found = false;
             // a world still streaming in has no vehicles yet: up to three minutes for one to turn up
@@ -2466,6 +2630,36 @@ void selfTest() {
             const int target = from == kOff || from >= unlocked ? 0 : (from + 1) % unlocked;
             tuneTo(target);
             check(heardStation() == target, ("switched to station " + std::to_string(target)).c_str());
+            if (car) {
+                const int other = (target + 1) % unlocked;
+                selfEmptyLists(true, false);
+                tuneTo(other);
+                check(heardStation() == other, ("no station asked yet: switched to " + std::to_string(other)).c_str());
+                WAIT(2000);
+                check(heardStation() == other, "  and it stays");
+                selfEmptyLists(true, true);
+                tuneTo(kOff);
+                check(heardStation() == kOff, "nothing asked yet: radio off");
+                selfEmptyLists(true, true);
+                tuneTo(target);
+                check(heardStation() == target, ("nothing asked yet: radio on at " + std::to_string(target)).c_str());
+                tuneTo(other);
+                check(heardStation() == other, ("and on to " + std::to_string(other)).c_str());
+                tuneTo(target);
+                g_selfNoRadio = true;
+                tuneTo(other);
+                laterTick();
+                check(g_later.until && wantedStation() == other, "no radio yet: the pick waits");
+                WAIT(1500);
+                g_selfNoRadio = false;
+                check(heardStation() == target, "  nothing switched meanwhile");
+                for (int i = 0; i < 60 && g_later.until; ++i) {
+                    laterTick();
+                    WAIT(50);
+                }
+                check(heardStation() == other, ("  the radio is there: switched to " + std::to_string(other)).c_str());
+                tuneTo(target);
+            }
         }
         g_selfOpen = true;
         at = GetTickCount64();
@@ -2501,6 +2695,8 @@ void scriptMain() {
     if (_stricmp(iniGet("RadioWheel", "ControlProbe", "no").c_str(), "yes") == 0) controlprobe::start(g_base);
     podRestore();
     readStations();
+    const std::string gameFolder = iniGet("RadioWheel", "GameFolder", "auto");
+    gamelogos::start(g_dir + "RadioWheel\\", _stricmp(gameFolder.c_str(), "auto") == 0 ? "" : gameFolder);
     {
         char exe[MAX_PATH] = "";
         GetModuleFileNameA(nullptr, exe, sizeof exe);
@@ -2615,6 +2811,7 @@ void scriptMain() {
         controlprobe::tick(combo.pad.buttons);
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
+        logoNews();
         static ULONGLONG warmAt = 0;
         if (!open && GetTickCount64() >= warmAt) {
             warmAt = GetTickCount64() + 2000;
@@ -2630,7 +2827,7 @@ void scriptMain() {
         bool want = ((g_keyDown.load() || combo.held) && !keroMenu && !gameScreen) || preview;
         // A tap of the controller's button, let go before the wheel came up: back to the station before
         if (combo.tapped && g_on[kQuickTap] && !open && !keroMenu && !gameScreen && wheelUsable()) {
-            const int now = heardStation(), before = now == kOff || now != g_lastHeard ? g_lastHeard : g_heardBefore;
+            const int now = wantedStation(), before = now == kOff || now != g_lastHeard ? g_lastHeard : g_heardBefore;
             if (before != kOff && before != now) {
                 const int loaded = before == podStation() ? podNow().ep : -1;
                 if (loaded >= 0) podLoad(loaded);  // at its place
@@ -2647,7 +2844,7 @@ void scriptMain() {
         if (spent) want = false;
         if (!open && want) {
             if (wheelUsable() || self) {
-                current = heardStation();
+                current = wantedStation();
                 if (current != kOff && current != podStation()) lastStation = current;
                 touched = -1;
                 aimed = false;
@@ -2804,11 +3001,11 @@ void scriptMain() {
                     const std::string star = !pad ? mouseIcon('L') : free(g_pad.star) ? padIcon(g_pad.starName) : "";
                     const std::string move = !pad ? mouseIcon('R') : free(g_pad.move) ? padIcon(g_pad.moveName) : "";
                     std::string l;
-                    if (!star.empty() && !carried) l = star + (slots[sel].favorite ? ": Unfavorite" : ": Favorite");
-                    if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? "Let Go of " + move + ": Drop" : "Hold " + move + ": Move");
+                    if (!star.empty() && !carried) l = star + (slots[sel].favorite ? tr(": Unfavorite") : tr(": Favorite"));
+                    if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? tr("Let Go of ") + move + tr(": Drop") : tr("Hold ") + move + tr(": Move"));
                     if (!l.empty()) hints.push_back(l);
                 }
-                if (pad && combo.spotify && !pods) hints.push_back(padIcon("B") + ": Next Song     " + padIcon("X") + ": Previous Song");
+                if (pad && combo.spotify && !pods) hints.push_back(padIcon("B") + ": " + tr("Next Song") + "     " + padIcon("X") + ": " + tr("Previous Song"));
                 if (slots[sel].station >= 0 && isCustom(slots[sel].station) && !isSpotify(slots[sel].station))
                     for (const std::string& l : customKeys(pad)) hints.push_back("Custom: " + l);
                 static const char* const names[] = {"Favorites", "All Stations", "On Demand"};
@@ -2817,18 +3014,18 @@ void scriptMain() {
                     for (int k = 1; k < 3 && !carried; ++k) {
                         const int p = (pageNow + k) % 3;
                         if ((p == kFavoritesPage && !favs) || (p == kPodPage && !podsOn)) continue;
-                        l = padIcon(g_pad.name[7]) + ": " + names[p];
+                        l = padIcon(g_pad.name[7]) + ": " + tr(names[p]);
                         break;
                     }
                 } else if (!carried) {
-                    if (pageNow == kRadioPage && favs) l = mouseIcon('U') + ": Favorites";
-                    if (pageNow == kPodPage) l = mouseIcon('U') + ": All Stations";
-                    if (pageNow == kFavoritesPage) l = mouseIcon('D') + ": All Stations";
-                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": On Demand";
+                    if (pageNow == kRadioPage && favs) l = mouseIcon('U') + ": " + tr("Favorites");
+                    if (pageNow == kPodPage) l = mouseIcon('U') + ": " + tr("All Stations");
+                    if (pageNow == kFavoritesPage) l = mouseIcon('D') + ": " + tr("All Stations");
+                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": " + tr("On Demand");
                 }
                 if (!l.empty()) hints.push_back(l);
                 const std::string onOff = !pad ? mouseIcon('M') : combo.spotify && (g_pad.power & 0x6000) ? "" : padIcon(g_pad.powerName);
-                if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + (current == kOff ? ": Radio On" : ": Radio Off"));
+                if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + tr(current == kOff ? ": Radio On" : ": Radio Off"));
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, padPrompts(combo.held), hints);
@@ -2848,7 +3045,7 @@ void scriptMain() {
                 open = false;
                 slowDown(false);
                 const int show = slots[sel].show, ep = show >= 0 ? g_podPick[show] : -1;
-                current = heardStation();  // the play button may have changed it
+                current = wantedStation();  // the play button may have changed it
                 // off: back on; else to the station before this one
                 // tunes, with the game's sound for it when that turns the radio on or off (menusound.h)
                 auto tune = [&](int target) {
@@ -2887,6 +3084,7 @@ void scriptMain() {
                 pods = false;
             }
         }
+        if (!open) laterTick();
         probe::frame(open);
         if (probe::placed()) {  // what the radio does, to set beside the sounds recorded
             static int station = -2, menu = -1;
@@ -2897,6 +3095,7 @@ void scriptMain() {
         }
         g_filter.frame(open && g_on[kFilter]);
         g_blur.frame(open && g_on[kBlur]);
+        muffle::frame(open && g_on[kMuffle]);
         {  // the game's own radio menu sounds: opening, closing, and as the highlight moves (menusound.h)
             static bool wasOpen = false;
             static int lastSel = -1, lastPage = -1;
@@ -2931,6 +3130,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         g_dir = path;
         g_dir.resize(g_dir.find_last_of("\\/") + 1);
         loadSettings();
+        g_lang = kero::langWanted();
         preferInFrame();
         g_hookThread = CreateThread(nullptr, 0, hookThread, nullptr, 0, nullptr);
         scriptRegister(module, scriptMain);

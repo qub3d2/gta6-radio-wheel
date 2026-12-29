@@ -4,6 +4,7 @@
 // change. Included by plugin.cpp; without Kerosene nothing here ever runs.
 #pragma once
 #include "kerosene_addon.h"
+#include "lang.h"
 
 std::atomic<bool> g_keroMenu{false};     // Kerosene's menu is open: the wheel's key is the menu's to type with
 std::atomic<bool> g_keroPreview{false};  // ... and the wheel is shown beside it, to see the settings change
@@ -14,7 +15,7 @@ const char kVersion[] = "0.12.1";
 
 const KeroseneApiV1* api;
 void* ctx;
-KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, seekEffectRow, seekShapeRow, wheelShapeRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow;
+KeroItem switchRow[kSwitches], numberRow[kNumbers], fontRow, effectRow, seekEffectRow, seekShapeRow, wheelShapeRow, keyRow, comboRow, mouseRow, padStyleRow, previewRow, alignRow, langRow;
 KeroMenu stationsPage, looksPage;
 bool stale;  // the stations and presets pages are to be listed again
 
@@ -53,7 +54,7 @@ StationPrefs listed;             // as the stations page shows them
 std::string get(const char* key, const char* def) { return iniGet("RadioWheel", key, def); }
 void set(const char* key, const std::string& value) {
     if (!WritePrivateProfileStringA("RadioWheel", key, value.c_str(), iniPath().c_str()) && api)
-        api->notify(ctx, "Radio Wheel: RadioWheel.ini could not be written");
+        api->notify(ctx, (std::string("Radio Wheel: ") + tr("RadioWheel.ini could not be written")).c_str());
 }
 void say(const std::string& text) {
     if (api) api->notify(ctx, ("Radio Wheel: " + text).c_str());
@@ -61,6 +62,32 @@ void say(const std::string& text) {
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     return s;
+}
+// A list's choices in the language of the pages.
+std::vector<const char*> trAll(const char* const* names, int n) {
+    std::vector<const char*> v;
+    for (int i = 0; i < n; ++i) v.push_back(tr(names[i]));
+    return v;
+}
+// Language in the ini: auto (as Kerosene's own menu) or the start of a language's code. 0: auto, then kLangs.
+int langNow() { return langIndex(get("Language", "auto")) + 1; }
+// Kerosene's language, from its settings.ini (language=ru-RU). English where it doesn't say, or has one the wheel hasn't.
+Lang keroseneLang() {
+    Lang found = kEnglish;
+    if (FILE* f = fopen((g_dir + "Kerosene\\settings.ini").c_str(), "r")) {
+        char line[512];
+        while (fgets(line, sizeof line, f))
+            if (strncmp(line, "language=", 9) == 0) {
+                const std::string code(line + 9, strcspn(line + 9, " \t\r\n"));
+                if (const int i = langIndex(code); i >= 0) found = static_cast<Lang>(i);
+            }
+        fclose(f);
+    }
+    return found;
+}
+Lang langWanted() {
+    const int i = langNow();
+    return i ? static_cast<Lang>(i - 1) : keroseneLang();
 }
 template <class T, size_t N> int indexOf(T (&names)[N], const std::string& value, int otherwise) {
     for (size_t i = 0; i < N; ++i)
@@ -133,6 +160,7 @@ void refresh() {
     api->item_set_float(ctx, mouseRow, mouseNow());
     api->item_set_list(ctx, alignRow, indexOf(kAligns, get("ControlsAlign", "right"), 2));
     api->item_set_list(ctx, padStyleRow, padStyleIndex(get("PadStyle", "auto")));
+    api->item_set_list(ctx, langRow, langNow());
 }
 
 void KEROSENE_CALL onSwitch(void* user, int32_t on) {
@@ -155,7 +183,7 @@ void KEROSENE_CALL onHex(void* user, const char* text) {
     ColorRow& r = colorRow[reinterpret_cast<uintptr_t>(user)];
     const std::string code = hexCode(text ? text : "");
     if (code.empty()) {
-        say("that isn't a hex color code. Six digits, like FF5FA8");
+        say(tr("that isn't a hex color code. Six digits, like FF5FA8"));
         return colorShow(r);
     }
     set((std::string(r.key) + "Custom").c_str(), code);
@@ -183,8 +211,13 @@ void KEROSENE_CALL onMouse(void*, float v) {
 }
 void KEROSENE_CALL onInFrame(void*, int32_t on) {
     const std::string ini = hookIniPath();
-    if (ini.empty() || !hookInFrameSet(ini, on != 0)) return say("ViceHook.ini could not be written");
-    say(on ? "drawn in the game's frame from the next start of the game" : "drawn in a window over the game from the next start of the game");
+    if (ini.empty() || !hookInFrameSet(ini, on != 0)) return say(tr("ViceHook.ini could not be written"));
+    say(tr(on ? "drawn in the game's frame from the next start of the game" : "drawn in a window over the game from the next start of the game"));
+}
+void KEROSENE_CALL onLanguage(void*, int32_t i) {
+    set("Language", i > 0 && i <= kLangCount ? kLangs[i - 1].code : "auto");
+    const Lang next = langWanted();
+    if (next != g_lang) say(trIn(next, "the language changes the next time the game starts"));  // in the new language
 }
 void KEROSENE_CALL onPreview(void*, int32_t on) { g_keroPreview = on != 0; }
 void KEROSENE_CALL onResetJob(void*) {
@@ -194,12 +227,13 @@ void KEROSENE_CALL onResetJob(void*) {
     set("MouseScale", "1.0");
     set("ControlsAlign", "right");
     set("PadStyle", "auto");
+    set("Language", "auto");
     set("Key", "Z");
     for (auto& k : kPadKeys) set(k[0], k[1]);
     refresh();
-    say("defaults restored");
+    say(tr("defaults restored"));
 }
-void KEROSENE_CALL onReset(void* user) { later("Restoring the wheel's defaults", onResetJob, user); }
+void KEROSENE_CALL onReset(void* user) { later(tr("Restoring the wheel's defaults"), onResetJob, user); }
 
 // ---- presets: the ones in settings.h, then the saved ones, mods\RadioWheel\looks\<name>.ini ----
 std::string looksDir() { return g_dir + "RadioWheel\\looks\\"; }
@@ -225,9 +259,9 @@ void KEROSENE_CALL onLoadLookJob(void* user) {
         set(key, v.empty() ? def : v);
     });
     refresh();
-    say("preset: " + looks[i]);
+    say(tr("preset: ") + std::string(i < kPresets ? tr(kPreset[i].name) : looks[i].c_str()));
 }
-void KEROSENE_CALL onLoadLook(void* user) { later("Loading a preset", onLoadLookJob, user); }
+void KEROSENE_CALL onLoadLook(void* user) { later(tr("Loading a preset"), onLoadLookJob, user); }
 void KEROSENE_CALL onSaveLookJob(void*) {
     CreateDirectoryA(looksDir().c_str(), nullptr);
     std::string name;
@@ -235,16 +269,16 @@ void KEROSENE_CALL onSaveLookJob(void*) {
         const std::string t = "My Preset " + std::to_string(n);
         if (GetFileAttributesA((looksDir() + t + ".ini").c_str()) == INVALID_FILE_ATTRIBUTES) name = t;
     }
-    if (name.empty()) return say("not saved: there are 99 saved presets already");
+    if (name.empty()) return say(tr("not saved: there are 99 saved presets already"));
     const std::string file = looksDir() + name + ".ini";
     bool ok = true;
     eachLookKey([&](const char* key, const std::string& def) {
         ok &= WritePrivateProfileStringA("Look", key, get(key, def.c_str()).c_str(), file.c_str()) != 0;
     });
     stale = true;
-    say(ok ? "saved as " + name + " (rename the file in mods\\RadioWheel\\looks if you like)" : "the looks folder could not be written");
+    say(ok ? tr("saved as ") + name + tr(" (rename the file in mods\\RadioWheel\\looks if you like)") : tr("the looks folder could not be written"));
 }
-void KEROSENE_CALL onSaveLook(void* user) { later("Saving a preset", onSaveLookJob, user); }
+void KEROSENE_CALL onSaveLook(void* user) { later(tr("Saving a preset"), onSaveLookJob, user); }
 
 // ---- stations: mods\RadioWheel\stations.txt ----
 const char* const kStates[] = {"Shown", "Favorite", "Hidden"};
@@ -253,9 +287,9 @@ void KEROSENE_CALL onStation(void* user, int32_t state) {
     if (i >= listed.size() || state < 0 || state > 2) return;
     StationPrefs v = loadStations(stationsPath());
     StationPref* s = findStation(v, listed[i].id);
-    if (!s) return say("that station isn't in stations.txt any more");
+    if (!s) return say(tr("that station isn't in stations.txt any more"));
     s->state = static_cast<StationState>(state);
-    if (!saveStations(stationsPath(), v)) say("stations.txt could not be written");
+    if (!saveStations(stationsPath(), v)) say(tr("stations.txt could not be written"));
 }
 void KEROSENE_CALL onShowAll(void*) {
     StationPrefs v = loadStations(stationsPath());
@@ -264,14 +298,14 @@ void KEROSENE_CALL onShowAll(void*) {
         if (s.state == kHidden) s.state = kShown, ++n;
     const bool ok = !n || saveStations(stationsPath(), v);
     stale = true;
-    say(ok ? std::to_string(n) + " hidden station(s) shown again" : "stations.txt could not be written");
+    say(ok ? tr("hidden stations shown again: ") + std::to_string(n) : tr("stations.txt could not be written"));
 }
 void KEROSENE_CALL onStationsReset(void*) {
     const bool ok = DeleteFileA(stationsPath().c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
     stale = true;
-    say(ok ? "stations reset: the game's order, no favorites, nothing hidden" : "stations.txt could not be deleted");
+    say(tr(ok ? "stations reset: the game's order, no favorites, nothing hidden" : "stations.txt could not be deleted"));
 }
-void KEROSENE_CALL noStations(void*, char* out, uint32_t cap) { snprintf(out, cap, "open the wheel once"); }
+void KEROSENE_CALL noStations(void*, char* out, uint32_t cap) { snprintf(out, cap, "%s", tr("open the wheel once")); }
 
 // The two pages whose rows depend on files: listed when the addon starts, when Kerosene's menu opens, and after a
 // change that adds or removes rows.
@@ -287,16 +321,18 @@ void listPages() {
         api->menu_clear(ctx, looksPage);
     }
     listed = loadStations(stationsPath());
-    if (listed.empty()) api->add_info(ctx, stationsPage, "No Stations Yet", "The stations are listed here once the wheel has been open.", noStations, nullptr);
+    static std::vector<const char*> states;
+    states = trAll(kStates, 3);
+    if (listed.empty()) api->add_info(ctx, stationsPage, tr("No Stations Yet"), tr("The stations are listed here once the wheel has been open."), noStations, nullptr);
     for (size_t i = 0; i < listed.size() && i < 100; ++i)
         api->add_list(ctx, stationsPage, listed[i].name.c_str(),
-                      "Favorite: starred, and on the favorites page. Hidden: off the wheel, though it still shows while it plays. "
-                      "To reorder, hold right click (or X) on the wheel and move.",
-                      kStates, 3, listed[i].state, onStation, reinterpret_cast<void*>(i));
-    api->add_action(ctx, stationsPage, "Show All Hidden", "Puts every hidden station back on the wheel.", onShowAll, nullptr);
-    api->add_action(ctx, stationsPage, "Reset Stations", "The game's order, no favorites, nothing hidden. Can't be undone.", onStationsReset, nullptr);
+                      tr("Favorite: starred, and on the favorites page. Hidden: off the wheel, though it still shows while it plays. "
+                      "To reorder, hold right click (or X) on the wheel and move."),
+                      states.data(), 3, listed[i].state, onStation, reinterpret_cast<void*>(i));
+    api->add_action(ctx, stationsPage, tr("Show All Hidden"), tr("Puts every hidden station back on the wheel."), onShowAll, nullptr);
+    api->add_action(ctx, stationsPage, tr("Reset Stations"), tr("The game's order, no favorites, nothing hidden. Can't be undone."), onStationsReset, nullptr);
 
-    api->add_action(ctx, looksPage, "Save Current Settings", "Saves how the wheel looks now as My Preset 1, 2 and so on.", onSaveLook, nullptr);
+    api->add_action(ctx, looksPage, tr("Save Current Settings"), tr("Saves how the wheel looks now as My Preset 1, 2 and so on."), onSaveLook, nullptr);
     looks.clear();
     for (const Preset& p : kPreset) looks.push_back(p.name);
     WIN32_FIND_DATAA d;
@@ -307,7 +343,7 @@ void listPages() {
     }
     if (f != INVALID_HANDLE_VALUE) FindClose(f);
     for (size_t i = 0; i < looks.size(); ++i)
-        api->add_action(ctx, looksPage, looks[i].c_str(), i < kPresets ? kPreset[i].about : "Use this saved preset.", onLoadLook, reinterpret_cast<void*>(i));
+        api->add_action(ctx, looksPage, i < kPresets ? tr(kPreset[i].name) : looks[i].c_str(), tr(i < kPresets ? kPreset[i].about : "Use this saved preset."), onLoadLook, reinterpret_cast<void*>(i));
 }
 
 // What the two pages were listed from: stations.txt's time of saving and the names of the saved presets. Listing the pages
@@ -357,6 +393,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     api = a;
     ctx = a->context;
     void* c = ctx;
+    g_lang = langWanted();
     const KeroMenu root = a->menu_create(c, "Radio Wheel");
     const char* const titles[kPages][2] = {{"Logos", "Shape, color, opacity and size of the logos."},
                                            {"Selection Ring", "The ring around the selected station."},
@@ -367,59 +404,71 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
                                            {"Wheel", "Shape, size, position, key and mouse."},
                                            {"Wheel Background", "The see-through shape behind the wheel: on or off, color, opacity, size and border."}};
     KeroMenu pages[kPages];
-    for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, titles[p][0]);
-    looksPage = a->menu_create(c, "Presets");
-    stationsPage = a->menu_create(c, "Stations");
+    for (int p = 0; p < kPages; ++p) pages[p] = a->menu_create(c, tr(titles[p][0]));
+    looksPage = a->menu_create(c, tr("Presets"));
+    stationsPage = a->menu_create(c, tr("Stations"));
     if (!root || !looksPage || !stationsPage) return KEROSENE_ERROR;
-    previewRow = a->add_toggle(c, root, "Show the Wheel", "Shows the wheel while this menu is open, so you see what each setting does. "
-                               "While the menu is open the wheel's key doesn't open it.", g_keroPreview.load(), onPreview, nullptr);
-    a->add_link(c, root, "Presets", "Whole sets of settings to switch between, GTA V's among them, and your own.", looksPage);
-    a->add_link(c, root, "Stations", "Favorites and hidden stations.", stationsPage);
-    for (int p = 0; p < kPages; ++p) a->add_link(c, root, titles[p][0], titles[p][1], pages[p]);
-    a->add_action(c, root, "Reset to Defaults", "Puts every radio wheel setting back, the key included.", onReset, nullptr);
+    previewRow = a->add_toggle(c, root, tr("Show the Wheel"), tr("Shows the wheel while this menu is open, so you see what each setting does. "
+                               "While the menu is open the wheel's key doesn't open it."), g_keroPreview.load(), onPreview, nullptr);
+    a->add_link(c, root, tr("Presets"), tr("Whole sets of settings to switch between, GTA V's among them, and your own."), looksPage);
+    a->add_link(c, root, tr("Stations"), tr("Favorites and hidden stations."), stationsPage);
+    for (int p = 0; p < kPages; ++p) a->add_link(c, root, tr(titles[p][0]), tr(titles[p][1]), pages[p]);
+    static std::vector<const char*> langNames;
+    langNames = {tr("Auto")};
+    for (const LangName& l : kLangs) langNames.push_back(l.name);
+    langRow = a->add_list(c, root, tr("Language"), tr("The language of these settings pages and of the controls on the wheel. Auto: the same as Kerosene's. Applies the next time the game starts."),
+                          langNames.data(), kLangCount + 1, langNow(), onLanguage, nullptr);
+    a->add_action(c, root, tr("Reset to Defaults"), tr("Puts every radio wheel setting back, the key included."), onReset, nullptr);
 
     for (uintptr_t i = 0; i < kSwitches; ++i)
-        switchRow[i] = a->add_toggle(c, pages[kSwitch[i].page], kSwitch[i].label, kSwitch[i].about, switchOn(static_cast<int>(i)), onSwitch, reinterpret_cast<void*>(i));
+        switchRow[i] = a->add_toggle(c, pages[kSwitch[i].page], tr(kSwitch[i].label), tr(kSwitch[i].about), switchOn(static_cast<int>(i)), onSwitch, reinterpret_cast<void*>(i));
     for (uintptr_t i = 0; i < kNumbers; ++i) {
         const Number& n = kNumber[i];
         const char* fmt = i == kFadeTime || i == kPadHold ? "%d ms" : i == kSkip ? "%d s" : "%d%%";
-        numberRow[i] = a->add_int(c, pages[n.page], n.label, n.about, numberNow(static_cast<int>(i)), n.min, n.max, n.step, fmt, onNumber, reinterpret_cast<void*>(i));
+        numberRow[i] = a->add_int(c, pages[n.page], tr(n.label), tr(n.about), numberNow(static_cast<int>(i)), n.min, n.max, n.step, fmt, onNumber, reinterpret_cast<void*>(i));
     }
     for (uintptr_t i = 0; i < sizeof colorRow / sizeof *colorRow; ++i) {
         ColorRow& r = colorRow[i];
         r.names.clear();
-        if (r.own) r.names.push_back(r.ownLabel);
-        r.names.push_back(kStationLabel);
-        r.names.insert(r.names.end(), std::begin(kColors), std::end(kColors));
-        r.names.push_back("Custom");
-        r.list = a->add_list(c, pages[r.page], r.label, r.about, r.names.data(), static_cast<uint32_t>(r.names.size()), colorNow(r), onColor, reinterpret_cast<void*>(i));
+        if (r.own) r.names.push_back(tr(r.ownLabel));
+        r.names.push_back(tr(kStationLabel));
+        for (const char* color : kColors) r.names.push_back(tr(color));
+        r.names.push_back(tr("Custom"));
+        r.list = a->add_list(c, pages[r.page], tr(r.label), tr(r.about), r.names.data(), static_cast<uint32_t>(r.names.size()), colorNow(r), onColor, reinterpret_cast<void*>(i));
         r.hex = 0;
         if (KEROSENE_API_HAS(a, add_text_input) && a->add_text_input)
-            r.hex = a->add_text_input(c, pages[r.page], (std::string("Custom ") + r.label).c_str(), "A color of your own, as a hex code: six digits, like FF5FA8.",
-                                      "Hex color code, like FF5FA8", ("#" + colorCustom(r)).c_str(), onHex, reinterpret_cast<void*>(i));
+            r.hex = a->add_text_input(c, pages[r.page], tr((std::string("Custom ") + r.label).c_str()), tr("A color of your own, as a hex code: six digits, like FF5FA8."),
+                                      tr("Hex color code, like FF5FA8"), ("#" + colorCustom(r)).c_str(), onHex, reinterpret_cast<void*>(i));
     }
-    effectRow = a->add_list(c, pages[kText], "Text Effect", "What goes around the text, so it reads on any background: an outline, a drop shadow, a glow.",
-                            kEffectNames, kEffectCount, effectIndex(get("TextEffect", "outline")), onEffect, nullptr);
-    seekShapeRow = a->add_list(c, pages[kSeek], "Seek Bar Shape", "The seek bars' ends: square, with rounded corners, or fully round.",
-                               kShapeNames, kShapeCount, shapeIndex(get("SeekBarShape", "rectangle")), onSeekShape, nullptr);
-    seekEffectRow = a->add_list(c, pages[kSeek], "Seek Bar Effect", "What goes around the seek bars, so they read on any background: an outline, a drop shadow, a glow.",
-                                kEffectNames, kEffectCount, effectIndex(get("SeekBarEffect", "outline")), onSeekEffect, nullptr);
-    wheelShapeRow = a->add_list(c, pages[kWheel], "Wheel Shape", "The line the stations sit on: a circle, a square with rounded corners, or a square. The background takes the same shape.",
-                                kWheelShapeNames, kWheelShapeCount, wheelShapeIndex(get("WheelShape", "circle")), onWheelShape, nullptr);
+    static std::vector<const char*> effectNames, shapeNames, wheelShapeNames, alignNames, padStyleNames, comboNames;  // kept while the rows are
+    effectNames = trAll(kEffectNames, kEffectCount);
+    shapeNames = trAll(kShapeNames, kShapeCount);
+    wheelShapeNames = trAll(kWheelShapeNames, kWheelShapeCount);
+    alignNames = trAll(kAligns, 3);
+    padStyleNames = trAll(kPadStyles, kPadStyleCount);
+    comboNames = trAll(kComboNames, 8);
+    effectRow = a->add_list(c, pages[kText], tr("Text Effect"), tr("What goes around the text, so it reads on any background: an outline, a drop shadow, a glow."),
+                            effectNames.data(), kEffectCount, effectIndex(get("TextEffect", "outline")), onEffect, nullptr);
+    seekShapeRow = a->add_list(c, pages[kSeek], tr("Seek Bar Shape"), tr("The seek bars' ends: square, with rounded corners, or fully round."),
+                               shapeNames.data(), kShapeCount, shapeIndex(get("SeekBarShape", "rectangle")), onSeekShape, nullptr);
+    seekEffectRow = a->add_list(c, pages[kSeek], tr("Seek Bar Effect"), tr("What goes around the seek bars, so they read on any background: an outline, a drop shadow, a glow."),
+                                effectNames.data(), kEffectCount, effectIndex(get("SeekBarEffect", "outline")), onSeekEffect, nullptr);
+    wheelShapeRow = a->add_list(c, pages[kWheel], tr("Wheel Shape"), tr("The line the stations sit on: a circle, a square with rounded corners, or a square. The background takes the same shape."),
+                                wheelShapeNames.data(), kWheelShapeCount, wheelShapeIndex(get("WheelShape", "circle")), onWheelShape, nullptr);
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
     WIN32_FIND_DATAA d;
     HANDLE f = FindFirstFileA((g_dir + "RadioWheel\\fonts\\*.ttf").c_str(), &d);
     for (BOOL more = f != INVALID_HANDLE_VALUE; more && fonts.size() < 100; more = FindNextFileA(f, &d)) fonts.push_back(d.cFileName);
     if (f != INVALID_HANDLE_VALUE) FindClose(f);
     fontNames.clear();
-    for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : "Game Font");
-    fontRow = a->add_list(c, pages[kText], "Font", "Add your own: .ttf files in mods\\RadioWheel\\fonts.", fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
-    alignRow = a->add_list(c, pages[kControls], "Controls Position", "Where the lines of controls go: a bottom corner of the screen, or centered under the wheel.", kAligns, 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
-    padStyleRow = a->add_list(c, pages[kControls], "Controller Buttons", "The buttons shown in the controls. Xbox, PlayStation: always those buttons. Mouse and Keyboard: always keys and mouse buttons. Auto goes by what you opened the wheel with.", kPadStyles, kPadStyleCount, padStyleIndex(get("PadStyle", "auto")), onPadStyle, nullptr);
-    if (!hookIniPath().empty()) a->add_toggle(c, pages[kWheel], kInFrameLabel, kInFrameAbout, hookInFrame(hookIniPath()) == 1, onInFrame, nullptr);
-    mouseRow = a->add_float(c, pages[kWheel], "Mouse Speed", "How far the mouse moves the selection on the wheel.", mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
-    keyRow = a->add_list(c, pages[kWheel], "Wheel Key", "The key to hold to open the wheel.", kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
-    comboRow = a->add_list(c, pages[kWheel], "Controller Button", "Held, it opens the wheel. With the other button held first it is left to the game.", kComboNames, 8, comboNow(), onCombo, nullptr);
+    for (size_t i = 0; i < fonts.size(); ++i) fontNames.push_back(i ? fonts[i].c_str() : tr("Game Font"));
+    fontRow = a->add_list(c, pages[kText], tr("Font"), tr("Add your own: .ttf files in mods\\RadioWheel\\fonts."), fontNames.data(), static_cast<uint32_t>(fontNames.size()), fontNow(), onFont, nullptr);
+    alignRow = a->add_list(c, pages[kControls], tr("Controls Position"), tr("Where the lines of controls go: a bottom corner of the screen, or centered under the wheel."), alignNames.data(), 3, indexOf(kAligns, get("ControlsAlign", "right"), 2), onAlign, nullptr);
+    padStyleRow = a->add_list(c, pages[kControls], tr("Controller Buttons"), tr("The buttons shown in the controls. Xbox, PlayStation: always those buttons. Mouse and Keyboard: always keys and mouse buttons. Auto goes by what you opened the wheel with."), padStyleNames.data(), kPadStyleCount, padStyleIndex(get("PadStyle", "auto")), onPadStyle, nullptr);
+    if (!hookIniPath().empty()) a->add_toggle(c, pages[kWheel], tr(kInFrameLabel), tr(kInFrameAbout), hookInFrame(hookIniPath()) == 1, onInFrame, nullptr);
+    mouseRow = a->add_float(c, pages[kWheel], tr("Mouse Speed"), tr("How far the mouse moves the selection on the wheel."), mouseNow(), 0.2f, 5.0f, 0.1f, "x%.1f", onMouse, nullptr);
+    keyRow = a->add_list(c, pages[kWheel], tr("Wheel Key"), tr("The key to hold to open the wheel."), kKeys, 8, indexOf(kKeys, get("Key", "Z"), 0), onKey, nullptr);
+    comboRow = a->add_list(c, pages[kWheel], tr("Controller Button"), tr("Held, it opens the wheel. With the other button held first it is left to the game."), comboNames.data(), 8, comboNow(), onCombo, nullptr);
 
     listed.clear();
     looks.clear();

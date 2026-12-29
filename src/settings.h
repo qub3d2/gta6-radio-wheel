@@ -56,7 +56,7 @@ const Number kNumber[kNumbers] = {
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kColorPrompts, kCoverFlip, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kColorPrompts, kCoverFlip, kMuffle, kSwitches
 };
 struct Switch {
     const char* key;
@@ -92,10 +92,11 @@ const Switch kSwitch[kSwitches] = {
     {"WheelBackground", kBackPage, "yes", "no", true, "Show Background", "A see-through shape behind the wheel, so the logos and text read on any scene"},
     {"ColorPrompts", kControls, "yes", "no", true, "Colored Button Prompts", "The controller's face buttons in their own colors. Off: black and white, in the text's color"},
     {"CoverWhiteOnBlack", kLogos, "yes", "no", false, "White on Black Covers", "Spotify's album covers with Color Logos off. On: light parts black, dark parts white. Off: the other way around."},
+    {"MuffleWorld", kFxPage, "yes", "no", true, "Muffle the World", "Muffles the sounds around you while the wheel is open, as the game's own radio menu does. Only with Game Speed below 100"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
-inline bool lookSwitch(int i) { return ((kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter) && i != kSounds; }
+inline bool lookSwitch(int i) { return ((kSwitch[i].page != kWheel && kSwitch[i].page != kControls) || i == kFilter) && i != kSounds && i != kMuffle; }
 inline bool lookNumber(int i) { return i != kGameSpeed && i != kSkip && i != kControlsSize; }  // Blur Strength is part of a look
 // ControlsAlign in the ini: where the lines of controls go. Left and right: that bottom corner of the screen;
 // center: under the wheel.
