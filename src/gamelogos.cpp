@@ -1,6 +1,7 @@
 // The station and podcast logos, read from the game's texture file (gametex.h) and cut to the wheel's four sets: round and
 // square, each in colour and in two tones. It does what these scripts do, step for step: tools/cut_logos.py,
 // cut_podcasts.py and two_tone_logos.py with two_tone_recipes.py. A change to one belongs in the other too.
+// Also the player's own pictures, from RadioWheel\my-logos.
 #include "gamelogos.h"
 
 #include <windows.h>
@@ -14,17 +15,21 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <vector>
 
 #include <gdiplus.h>
+#include <wincodec.h>
 
 #include "gametex.h"
+#include "gameunpack.h"
 #include "ring.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace gamelogos {
 namespace {
@@ -32,6 +37,7 @@ namespace {
 using gametex::Bytes;
 
 std::string g_dir, g_game;
+const unsigned char* g_base;  // the game's program in memory, or null
 HANDLE g_thread, g_end;
 std::atomic<int> g_written{0};
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -53,7 +59,7 @@ bool ending() { return WaitForSingleObject(g_end, 0) == WAIT_OBJECT_0; }
 
 struct Logo {
     uint32_t key;    // the station's name hash, or the podcast's number
-    uint64_t at;     // in ttdb_ui.ttpf; 0: packed in a way this can't unpack
+    uint64_t at;     // in ttdb_ui.ttpf
     uint32_t size;   // packed
     uint32_t bytes;  // unpacked: 32768 BC1, 65536 BC7
     uint32_t crc;    // of the unpacked bytes: another version of the game is left alone
@@ -81,7 +87,7 @@ constexpr Logo kLogo[] = {
     {0x52D5C2C4, 0x01DC83900, 2108, 32768, 0xDBBCECAF, 0.80f, 0, 0, 0, 0},                 // Symphony FM
     {0xCBCA9AA8, 0x004885B00, 2443, 32768, 0x75BEF47E, 0.80f, 0, 0, 0, 0},                 // Wipe
     {0xFD094486, 0x00DE2B600, 55167, 65536, 0x47C237F2, 0.96f, 0, 0, 0, 0},                // Thrillbilly
-    {0x914C61B6, 0, 0, 0, 0, 0.74f, 0, 0.035f, 0, 0.035f},                                 // The Vault Radio
+    {0x914C61B6, 0x0168EC800, 62464, 65536, 0xC8FE2C91, 0.74f, 0, 0.035f, 0, 0.035f},      // The Vault Radio: kVault
     {0xA7E557A1, 0x02A53B900, 3729, 32768, 0x1ABCB7A7, 0.80f, 0, 0, 0, 0},                 // VCRR
     {0xF7AA5DA0, 0x025B6F200, 28342, 65536, 0xFCA3013A, 0.80f, -0.035f, 0, -0.025f, 0},    // Vice City FM
     {0xC93A6878, 0x002404C00, 7910, 32768, 0x800FA991, 0.80f, 0, 0, 0, 0.025f},            // V-Rock
@@ -94,6 +100,9 @@ constexpr Logo kLogo[] = {
     {14, 0x00D4F7000, 55179, 65536, 0xD7FEFEE7, 0.78f, 0, 0, 0, 0},                        // Fuck Marry Murder
     {24, 0x0034FD000, 47949, 65536, 0xB9CE6899, 0.80f, 0, 0.02f, 0, 0},                    // The Sniper of La Perle
 };
+constexpr uint32_t kVault = 0x914C61B6;  // the one packed in Xbox's own way (BCPack), not with zlib
+constexpr uint32_t kVaultPacked = 0x1CBB80E7;       // the checksum of it packed
+constexpr uint64_t kVaultPlace = 0x24ED1000;  // where it is in the file's contents, unpacked: bits 30 to 51 of its entry, in 4 KB
 bool podcast(const Logo& l) { return l.key < 100; }
 std::string fileOf(const Logo& l) {
     char name[24];
@@ -111,6 +120,13 @@ std::wstring wide(const std::string& s) {
     return w;
 }
 
+// Where the last of the logos is: the right file is longer.
+uint64_t lastLogo() {
+    uint64_t last = 0;
+    for (const Logo& l : kLogo) last = (std::max)(last, l.at + l.size);
+    return last;
+}
+
 // The texture file in this folder or one around it. seen: folders already looked in.
 std::wstring texturesAround(std::wstring folder, std::set<std::wstring>* seen) {
     while (!folder.empty()) {
@@ -120,7 +136,11 @@ std::wstring texturesAround(std::wstring folder, std::set<std::wstring>* seen) {
         }
         if (!seen->insert(folder).second) return L"";
         const std::wstring file = folder + L"\\" + kTextures;
-        if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) return file;
+        // Folders in the game's pack folder have a small file of this name too, without the logos.
+        WIN32_FILE_ATTRIBUTE_DATA about;
+        if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &about) &&
+            (static_cast<uint64_t>(about.nFileSizeHigh) << 32 | about.nFileSizeLow) > lastLogo())
+            return file;
         const size_t cut = folder.find_last_of(L"\\/");
         if (cut == std::wstring::npos) break;
         folder.resize(cut);
@@ -675,7 +695,7 @@ bool make(const Logo& l, const Pic& logo) {
     return ok & save("round", file, badge, true, rim);
 }
 
-// The Vault Radio's logo is packed in Xbox's own way (BCPack), which this doesn't read: a plain badge with its name.
+// For The Vault Radio, if the game's loader won't unpack its logo: a plain badge with its name.
 bool makeVault(const Logo& l) {
     using namespace Gdiplus;
     const std::string file = fileOf(l);
@@ -713,17 +733,245 @@ bool makeVault(const Logo& l) {
     return ok;
 }
 
+// ---- the player's own pictures -----------------------------------------------------------------------------------
+
+constexpr char kOwnFolder[] = "my-logos";
+std::map<std::string, std::string> g_own;  // logo file, the one made from the player's picture; under g_lock
+
+struct Name {
+    const char* name;
+    const char* file;
+};
+// As the game shows them. Words like FM can be left out: ownFile below.
+constexpr Name kNames[] = {
+    {"AfroBank FM", "f3992334"}, {"Back Country Radio", "f2082835"}, {"The Chamber 106.6", "5869fb39"},
+    {"Circoloco Records Radio", "e3d4f136"}, {"Cocoteo FM", "a9a65866"}, {"Dirty South Classics", "cbc02b72"},
+    {"Emotion 98.3", "6c585bec"}, {"Flash FM", "89290e4e"}, {"Gloriana Blues Radio", "bd3ee99f"}, {"Honey FM", "bd4f1e73"},
+    {"Kaleidoscope FM", "ef31c3e4"}, {"Leonida Jazz Radio", "0d1d1def"}, {"Radio La Ola", "1e46dd6f"}, {"Radio On-U", "2d31ab60"},
+    {"Stockyard FM", "cbecb4f9"}, {"Symphony FM", "52d5c2c4"}, {"The Wipe", "cbca9aa8"}, {"Thrillbilly Mud Club Radio", "fd094486"},
+    {"Thrillbilly", "fd094486"}, {"The Vault Radio", "914c61b6"}, {"VCRR", "a7e557a1"}, {"Vice City FM", "f7aa5da0"},
+    {"V-Rock", "c93a6878"}, {"WKTT", "8aa15692"}, {"Worldwide FM", "acbc6409"}, {"Custom", "custom"}, {"Spotify", "spotify"},
+    {"Drunk Kings", "pod_10"}, {"Vice City True Stories", "pod_11"}, {"Final Act", "pod_12"}, {"Safe Trap", "pod_13"},
+    {"Fuck Marry Murder", "pod_14"}, {"The Sniper of La Perle", "pod_24"},
+};
+
+// "flash fm", "Flash_FM", "FLASH-FM": flashfm. brief: without words like FM and Radio, and without numbers.
+std::string plain(const std::string& name, bool brief) {
+    std::string all, word;
+    for (const char c : name + " ") {
+        if (c == '-') continue;
+        if (isalnum(static_cast<unsigned char>(c)) || c == '.') {
+            word += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            continue;
+        }
+        const bool extra = word.find_first_not_of("0123456789.") == std::string::npos || word == "fm" || word == "radio" || word == "the" ||
+                           word == "records" || word == "blues" || word == "classics" || word == "jazz";
+        if (!brief || !extra)
+            for (const char w : word)
+                if (w != '.') all += w;
+        word.clear();
+    }
+    return all;
+}
+
+// The logo a picture by this name (without its ending) is for, without .png; empty: none.
+std::string ownFile(const std::string& stem) {
+    std::string low = stem;
+    for (char& ch : low) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    if (low.size() == 8 && low.find_first_not_of("0123456789abcdef") == std::string::npos) return low;  // a station's key
+    for (const bool brief : {false, true}) {
+        const std::string mine = plain(stem, brief);
+        if (mine.empty()) continue;
+        for (const Name& n : kNames)
+            if (mine == plain(n.name, false) || mine == plain(n.name, true)) return n.file;
+    }
+    return "";
+}
+
+// The middle square of a picture, in any format Windows can read. Empty: it can't.
+Pic picture(const std::wstring& path) {
+    IWICImagingFactory* make = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&make)))) return {};
+    IWICBitmapDecoder* file = nullptr;
+    IWICBitmapFrameDecode* frame = nullptr;
+    IWICBitmapScaler* scaled = nullptr;
+    IWICFormatConverter* plainColours = nullptr;
+    Pic out;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(make->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &file)) &&
+        SUCCEEDED(file->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h &&
+        SUCCEEDED(make->CreateBitmapScaler(&scaled)) && SUCCEEDED(make->CreateFormatConverter(&plainColours))) {
+        const double k = (std::min)(1.0, 1024.0 / (std::min)(w, h));  // a photograph's size is more than enough
+        const UINT sw = (std::max)(1u, static_cast<UINT>(w * k + 0.5)), sh = (std::max)(1u, static_cast<UINT>(h * k + 0.5)), side = (std::min)(sw, sh);
+        std::vector<BYTE> bytes;
+        const WICRect cut = {static_cast<INT>((sw - side) / 2), static_cast<INT>((sh - side) / 2), static_cast<INT>(side), static_cast<INT>(side)};
+        // premultiplied: see-through parts come out black
+        if (SUCCEEDED(scaled->Initialize(frame, sw, sh, WICBitmapInterpolationModeFant)) &&
+            SUCCEEDED(plainColours->Initialize(scaled, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+            bytes.resize(static_cast<size_t>(side) * side * 4);
+            if (SUCCEEDED(plainColours->CopyPixels(&cut, side * 4, static_cast<UINT>(bytes.size()), bytes.data()))) {
+                out = Pic(static_cast<int>(side), static_cast<int>(side), 3);
+                for (size_t i = 0; i < static_cast<size_t>(side) * side; ++i)
+                    for (int c = 0; c < 3; ++c) out.v[i * 3 + c] = bytes[i * 4 + 2 - c];
+            }
+        }
+    }
+    for (IUnknown* u : {static_cast<IUnknown*>(plainColours), static_cast<IUnknown*>(scaled), static_cast<IUnknown*>(frame), static_cast<IUnknown*>(file), static_cast<IUnknown*>(make)})
+        if (u) u->Release();
+    return out;
+}
+
+// The four files of one, as tools/image_logo.py makes them, but in two tones like the others where that has greys.
+bool makeOwn(const Pic& from, const std::string& file) {
+    constexpr int N = 256;
+    Logo l{};
+    l.key = 0xFFFFFFFF;  // no station's: the plain rule for two tones
+    l.fit = 0.96f;
+    const Pic square = smooth(from, N);
+    const int n = nearest(static_cast<double>(N) * l.fit / 2) * 2, first = (N - n) / 2 + 2;
+    const Pic badge = stationBadge(from, N, n, first, first, false);
+    Fit fit;
+    bool ok = true;
+    if (missing("square", file)) ok &= save("square", file, square, false, 0);
+    if (missing("round", file)) ok &= save("round", file, badge, true, 0.5f);
+    if (missing("square_bw", file)) ok &= save("square_bw", file, TwoTone(square, l, false, 0).run(nullptr), false, 0);
+    if (missing("round_bw", file)) ok &= save("round_bw", file, TwoTone(badge, l, true, 0.5f).run(&fit), true, 0.5f);
+    return ok;
+}
+
+// Looks in my-logos for pictures that are new, changed or gone. The logos made from one have its size and date in their
+// names, as ViceHook keeps a file it has shown open: a changed picture is another file.
+void lookForOwn() {
+    static uint64_t known = 0;
+    static int failed = 0;
+    struct Found {
+        std::string name, file, to;
+    };
+    std::vector<Found> all;
+    std::string strange;
+    uint64_t state = 14695981039346656037ull;
+    const auto mix = [](uint64_t* h, uint64_t v) { *h = (*h ^ v) * 1099511628211ull; };
+    WIN32_FIND_DATAA d;
+    const HANDLE f = FindFirstFileA((g_dir + kOwnFolder + "\\*").c_str(), &d);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        const std::string name = d.cFileName;
+        const size_t dot = name.rfind('.');
+        if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || dot == std::string::npos) continue;
+        std::string end = name.substr(dot);
+        for (char& ch : end) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        if (end != ".png" && end != ".jpg" && end != ".jpeg" && end != ".webp" && end != ".bmp" && end != ".gif") continue;
+        uint64_t h = 14695981039346656037ull;
+        for (const char ch : name) mix(&h, static_cast<unsigned char>(ch));
+        mix(&h, d.nFileSizeLow), mix(&h, d.ftLastWriteTime.dwLowDateTime), mix(&h, d.ftLastWriteTime.dwHighDateTime);
+        mix(&state, h);
+        const std::string file = ownFile(name.substr(0, dot));
+        if (file.empty()) {
+            strange += (strange.empty() ? "" : ", ") + name;
+            continue;
+        }
+        char to[64];
+        snprintf(to, sizeof to, "own_%s_%08x.png", file.c_str(), static_cast<unsigned>(h ^ h >> 32));
+        all.push_back({name, file + ".png", to});
+    } while (FindNextFileA(f, &d));
+    FindClose(f);
+    if (state == known) return;
+    std::map<std::string, std::string> own;
+    std::string bad;
+    int made = 0;
+    for (const Found& p : all) {
+        if (ending()) return;
+        bool need = false;
+        for (const char* set : kSets) need |= missing(set, p.to);
+        if (need) {
+            for (const std::string& folder : {std::string("logos"), std::string("logos\\round"), std::string("logos\\square"), std::string("logos\\round_bw"), std::string("logos\\square_bw")})
+                CreateDirectoryA((g_dir + folder).c_str(), nullptr);
+            const Pic pic = picture(wide(g_dir + kOwnFolder + "\\" + p.name));
+            if (!pic.w || !makeOwn(pic, p.to)) {
+                bad += (bad.empty() ? "" : ", ") + p.name;
+                continue;
+            }
+            ++made;
+        }
+        own[p.file] = p.to;
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    const bool changed = g_own != own;
+    g_own = own;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (changed) ++g_written;
+    if (changed) say("logos: %d of your own in %s, %d new", static_cast<int>(own.size()), kOwnFolder, made);
+    if (!bad.empty() && ++failed < 4) return;  // still being copied there, perhaps
+    failed = 0;
+    known = state;
+    if (!bad.empty()) say("logos: can't be read as pictures: %.300s", bad.c_str());
+    if (!strange.empty()) say("logos: not named after a station, so left out: %.300s", strange.c_str());
+    // those made from pictures that are gone or changed; one still shown stays until the next start
+    for (const char* set : kSets) {
+        const std::string folder = g_dir + "logos\\" + set + "\\";
+        const HANDLE old = FindFirstFileA((folder + "own_*.png").c_str(), &d);
+        if (old == INVALID_HANDLE_VALUE) continue;
+        do {
+            bool used = false;
+            for (const auto& o : own) used |= o.second == d.cFileName;
+            if (!used) DeleteFileA((folder + d.cFileName).c_str());
+        } while (FindNextFileA(old, &d));
+        FindClose(old);
+    }
+}
+
+// The folder, with a word on what it is for.
+void ownFolder() {
+    if (!CreateDirectoryA((g_dir + kOwnFolder).c_str(), nullptr)) return;
+    const HANDLE h = CreateFileA((g_dir + kOwnFolder + "\\README.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::string t = "Your own logos for the radio wheel go in this folder.\r\n\r\n"
+                    "Name each picture after its station or podcast, for example Flash FM.png or v-rock.jpg. Any size works: the\r\n"
+                    "middle square is used. The wheel shows it a few seconds later, also while the game runs. Take the picture\r\n"
+                    "out again to get the game's logo back.\r\n\r\nNames:\r\n";
+    for (const Name& n : kNames) t += std::string("  ") + n.name + "\r\n";
+    DWORD did;
+    WriteFile(h, t.data(), static_cast<DWORD>(t.size()), &did, nullptr);
+    CloseHandle(h);
+}
+
 uint32_t crc(const Bytes& b) { return pngCrc(std::string(b.begin(), b.end())); }
+
+// There while The Vault Radio has the plain badge, to try for its logo again the next time the game runs: with another
+// launcher, say.
+std::string badgeNote() { return g_dir + "logos\\vault-badge.txt"; }
+bool hasBadge() { return GetFileAttributesA(badgeNote().c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Read and unpacked by the game.
+Bytes vaultPiece(const Bytes& packed, const Logo& l, const std::string& path) {
+    const char* why = nullptr;
+    const bool there = crc(packed) == kVaultPacked;
+    if (!there) why = "it isn't where it is in game build 1.0.2.1";
+    for (int i = 0; there && i < (hasBadge() ? 1 : 3); ++i) {
+        if (i && WaitForSingleObject(g_end, 2000) == WAIT_OBJECT_0) return {};
+        const ULONGLONG since = GetTickCount64();
+        Bytes piece = gameunpack::read(g_base, path, kVaultPlace, l.bytes, &why);
+        if (!piece.empty() && crc(piece) == l.crc) {
+            say("logos: The Vault Radio's was unpacked by the game in %d ms", static_cast<int>(GetTickCount64() - since));
+            return piece;
+        }
+        if (!why) why = "the game didn't unpack it";
+        if (!g_base) break;
+    }
+    say("logos: The Vault Radio has a plain badge: %s. Tried again the next time the game runs", why);
+    return {};
+}
 
 void work() {
     std::vector<const Logo*> todo;
     for (const Logo& l : kLogo)
         for (const char* set : kSets)
-            if (missing(set, fileOf(l))) {
+            if (missing(set, fileOf(l)) || (l.key == kVault && hasBadge())) {
                 todo.push_back(&l);
                 break;
             }
     if (todo.empty()) return;
+    std::stable_partition(todo.begin(), todo.end(), [](const Logo* l) { return l->key != kVault; });  // last: it may have to wait
     std::wstring path;
     for (int tries = 0; (path = findTextures()).empty(); ++tries) {
         if (tries == 0) say("logos: %d are missing, looking for the game's files", static_cast<int>(todo.size()));
@@ -733,6 +981,7 @@ void work() {
             return;
         }
         if (WaitForSingleObject(g_end, 5000) == WAIT_OBJECT_0) return;
+        lookForOwn();
     }
     char shown[MAX_PATH * 2] = "";
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, shown, sizeof shown - 1, nullptr, nullptr);
@@ -750,24 +999,33 @@ void work() {
     for (const Logo* l : todo) {
         if (ending()) break;
         bool ok = true;
-        if (!l->at) {
-            ok = makeVault(*l);
-        } else {
-            LARGE_INTEGER at;
-            at.QuadPart = static_cast<LONGLONG>(l->at);
-            Bytes packed(l->size);
-            DWORD got = 0;
-            Bytes piece;
-            if (SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, packed.data(), l->size, &got, nullptr) && got == l->size)
-                piece = gametex::Inflate::run(packed.data(), packed.size(), l->bytes);
-            if (piece.empty() || crc(piece) != l->crc) {
-                ++other;
-                continue;
-            }
+        LARGE_INTEGER at;
+        at.QuadPart = static_cast<LONGLONG>(l->at);
+        Bytes packed(l->size);
+        DWORD got = 0;
+        Bytes piece;
+        const bool read = SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, packed.data(), l->size, &got, nullptr) && got == l->size;
+        if (read && l->key == kVault)
+            piece = vaultPiece(packed, *l, shown);
+        else if (read)
+            piece = gametex::Inflate::run(packed.data(), packed.size(), l->bytes);
+        if (ending()) break;
+        if (!piece.empty() && crc(piece) == l->crc) {
             const Bytes rgb = gametex::picture(piece);
             Pic logo(gametex::kSide, gametex::kSide, 3);
             std::copy(rgb.begin(), rgb.end(), logo.v.begin());
+            if (l->key == kVault && hasBadge()) {  // the badge makes room
+                for (const char* set : kSets) DeleteFileA((g_dir + "logos\\" + set + "\\" + fileOf(*l)).c_str());
+                DeleteFileA(badgeNote().c_str());
+            }
             ok = make(*l, logo);
+        } else if (l->key == kVault) {
+            const HANDLE note = CreateFileA(badgeNote().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+            if (note != INVALID_HANDLE_VALUE) CloseHandle(note);
+            ok = makeVault(*l);
+        } else {
+            ++other;
+            continue;
         }
         if (ending()) break;
         ++(ok ? made : unwritten);
@@ -784,19 +1042,26 @@ DWORD WINAPI run(void*) {
     ULONG_PTR token = 0;
     Gdiplus::GdiplusStartupInput in;
     if (Gdiplus::GdiplusStartup(&token, &in, nullptr) != Gdiplus::Ok) return 1;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     try {
+        CreateDirectoryA(g_dir.c_str(), nullptr);
+        ownFolder();
+        lookForOwn();
         work();
+        while (WaitForSingleObject(g_end, 3000) == WAIT_TIMEOUT) lookForOwn();
     } catch (const std::exception& e) {  // out of memory, say
         say("logos: stopped by an error: %s", e.what());
     }
+    if (SUCCEEDED(com)) CoUninitialize();
     Gdiplus::GdiplusShutdown(token);
     return 0;
 }
 
 }  // namespace
 
-void start(const std::string& dir, const std::string& game) {
+void start(const std::string& dir, const std::string& game, const unsigned char* base) {
     if (g_thread) return;
+    g_base = base;
     g_dir = dir;
     g_game = game;
     if (!g_end) g_end = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -829,5 +1094,13 @@ bool news(std::string* line) {
 }
 
 int written() { return g_written.load(); }
+
+std::string own(const std::string& file) {
+    AcquireSRWLockShared(&g_lock);
+    const auto i = g_own.find(file);
+    const std::string to = i == g_own.end() ? file : i->second;
+    ReleaseSRWLockShared(&g_lock);
+    return to;
+}
 
 }  // namespace gamelogos

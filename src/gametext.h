@@ -1,6 +1,6 @@
 // Lines of text in the game's own font, or the one chosen with Font in the ini. The overlay only draws Segoe UI, so a
 // line is rendered once with GDI+ (by default white with the game's black outline, at the size it is shown) to
-// RadioWheel\text\*.png and drawn as an image. The game's font, RadioWheel\font.ttf, comes from tools/extract_font.py.
+// RadioWheel\text\*.png and drawn as an image. The game's font, RadioWheel\font.ttf, is made by gamefont.cpp.
 #pragma once
 #include <windows.h>
 #include <objidl.h>

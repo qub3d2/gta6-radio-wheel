@@ -11,7 +11,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(VICEHOOK_SDK "${CMAKE_SOURCE_DIR}/SDK" CACHE PATH "ViceHook SDK folder (inc/ and lib/)")
 
-add_library(RadioWheel SHARED src/plugin.cpp src/nowplaying.cpp src/gamelogos.cpp)
+add_library(RadioWheel SHARED src/plugin.cpp src/nowplaying.cpp src/gamelogos.cpp src/gamefont.cpp src/gameunpack.cpp src/assets.rc)
 set_target_properties(RadioWheel PROPERTIES SUFFIX ".asi")
 target_include_directories(RadioWheel PRIVATE "${VICEHOOK_SDK}/inc")
 target_link_libraries(RadioWheel PRIVATE "${VICEHOOK_SDK}/lib/ViceHook.lib" user32 hid setupapi)

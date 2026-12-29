@@ -8,7 +8,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 ![The radio wheel open over a red supercar under palm trees at Vice Beach, with the station, artist and song in the middle](docs/images/wheel.jpg)
 
-> **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel makes the logos from your own copy of the game, by itself, the first time you play with it; the font is [an optional extra](#logos-and-the-games-font).
+> **No game files are included.** The station logos and the game's font belong to Rockstar Games, so they aren't in this repository or its downloads. The wheel makes both from your own copy of the game, by itself, the first time you play with it: there are no scripts to run.
 
 ## Features
 
@@ -24,7 +24,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
 - **Screen filter** like the game's Focus mode, and optional slow motion.
-- **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. For its logo, [add a picture](#logos-and-the-games-font) named `custom.png`.
+- **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. For its logo, [add a picture](#logos-and-the-games-font) named `custom.png` to `my-logos`.
 - **Works with [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)**: its Spotify station is on the ring with its own icon, the song, the artists and a seek bar. While it plays, hold D-pad Left and press B for the next song or X for the previous one, as in that mod; to turn the radio off then, pick Radio Off at the bottom of the wheel. With `album_art = true` in its `vi_radio.toml`, the wheel shows the cover of the song instead of the icon, and the ring takes its color. With Color Logos off the covers are two-tone as well, black on white or white on black. Use it or GTA6 Custom Radio, not both: they add the same station.
 - **Your own look.** A background behind the wheel, a round or square wheel, spacing and logo size, a size for each line of text, seek bar shapes, and any part in the selected station's own color.
 - **The game's own menu sounds** and the blur of its radio menu, if you like.
@@ -121,18 +121,17 @@ Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you ru
 
    ```
    mods/
-     RadioWheel.asi
-     RadioWheel/               badge_round.png, badge_square.png, off.png
+     RadioWheel.asi            the whole mod
      menyooStuff/plugins/      RadioWheelMenu.dll (only for Menyoo)
    ```
 
-4. Start the game, or press **Insert** to reload plugins. Get in a car and hold **Z**. The first time, the station logos appear within half a minute or so.
+4. Start the game, or press **Insert** to reload plugins. Get in a car and hold **Z**. That's all: the wheel makes the station logos and the game's font by itself the first time, usually before you're in the world.
 
-`RadioWheel.ini` is written the first time it runs. To uninstall, delete these files, `RadioWheel.ini` and `RadioWheel.log`.
+`RadioWheel.ini` and the `RadioWheel` folder are written the first time it runs. To uninstall, delete these files, `RadioWheel.ini`, `RadioWheel.log` and the `RadioWheel` folder.
 
 ### Other layers and Kerosene
 
-**Kerosene.** With [Kerosene](https://github.com/ACDevkit/Kerosene) 0.10.0 or later installed, copy `RadioWheel.asi`, `RadioWheel.ini` and the `RadioWheel` folder next to `Kerosene.asi`, as for any ViceHook plugin. The wheel then shows up as one of Kerosene's addons: **Addons > Radio Wheel** has every setting, the saved looks, and favorites and hidden stations. **Show the Wheel** on that page keeps the wheel on screen while you change things. While Kerosene's menu is open, the wheel's key is left to the menu, so typing in its search doesn't open the wheel.
+**Kerosene.** With [Kerosene](https://github.com/ACDevkit/Kerosene) 0.10.0 or later installed, copy `RadioWheel.asi` next to `Kerosene.asi`, as for any ViceHook plugin. The wheel then shows up as one of Kerosene's addons: **Addons > Radio Wheel** has every setting, the saved looks, and favorites and hidden stations. **Show the Wheel** on that page keeps the wheel on screen while you change things. While Kerosene's menu is open, the wheel's key is left to the menu, so typing in its search doesn't open the wheel.
 
 The controller works with Kerosene's own ViceHook too: see [Controller](#controller) for what the wheel keeps from the game there.
 
@@ -154,25 +153,17 @@ A DualShock 4 on Bluetooth is read by the wheel itself: ViceHook 0.15 can't read
 
 **Logos:** nothing to do. The first time the game runs with the wheel, it reads the station and podcast logos from the game's files on your PC and saves them in `mods\RadioWheel\logos`, round and square, in color and in two tones. It takes a few seconds, in the background, and `RadioWheel.log` says how it went. The game's files are only read, never changed, and logos that are already there are left alone.
 
-- The Vault Radio gets a plain badge with its name, as the game packs that one logo in a way the wheel can't read.
+- The Vault Radio's logo is packed in Xbox's own way, so the wheel has the game unpack that one. If that doesn't work with your launcher, the station gets a plain badge with its name, and the wheel tries again the next time you play.
 - To have a logo made again, close the game, delete its files in the four folders there, and start the game.
 - If the log says the game's files weren't found, set `GameFolder` in `RadioWheel.ini` to the game's folder (the one with `data` in it) and start the game again.
 
-The rest is optional. The scripts in `tools` need Python with `pip install pillow numpy fonttools`.
+**Font:** nothing to do either. The game's menus keep their font in memory; the first time, the wheel finds it there and saves it as `mods\RadioWheel\font.ttf`. Until then, and if it can't be found, text is in a plain font. To have it made again, close the game, delete the file, and start the game.
 
-**Font:** with the game running on vodka, this reads the radio list's font from memory:
+**Your own logos:** put pictures in `mods\RadioWheel\my-logos`, each named after its station or podcast, like `Flash FM.png` or `v-rock.jpg`. Use `custom.png` for GTA6 Custom Radio's station and `spotify.png` to replace the Spotify station's icon. The wheel shows them a few seconds later, also while the game runs, in every shape and in two tones.
 
-```
-python tools/extract_font.py path/to/mods/RadioWheel/font.ttf
-```
-
-**Your own logos:** to use other pictures, close the game, as it holds the logo files open, and put pictures in a folder, each named after its station, like `Flash FM.png`, `flash.jpg` or `V-Rock.webp`, `custom.png` for GTA6 Custom Radio's station, and `spotify.png` to replace the Spotify station's icon. Any size works; pictures that aren't square are cut to their middle square. This makes every shape and color set at once, and lists any picture whose name it doesn't recognize:
-
-```
-python tools/image_logo.py path/to/mods/RadioWheel/logos path/to/pictures
-```
-
-The wheel's own logos are cut and split into two tones as [cut_logos.py](tools/cut_logos.py), [cut_podcasts.py](tools/cut_podcasts.py) and [two_tone_logos.py](tools/two_tone_logos.py) do it. Those scripts still work, from screenshots of the game's radio list, for example on another build of the game; each explains itself at its top.
+- PNG, JPG, BMP and GIF work, in any size. Pictures that aren't square are cut to their middle square.
+- Take a picture out again to get the game's logo back.
+- `README.txt` in that folder lists the names. `RadioWheel.log` names any picture it couldn't place or read.
 
 ## Customization
 
@@ -343,7 +334,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 
 Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite`, `PadMove` and `PadPower` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
 
-To rename a station, add a `[Names]` section to the file, with the station's key as the setting: `0xF3992334=My Station`. The keys are in `HASH` in [cut_logos.py](tools/cut_logos.py).
+To rename a station, add a `[Names]` section to the file, with the station's name as the game shows it: `Flash FM=My Station`. A station's key works too: `0x89290E4E=My Station`.
 
 ### Frame rate
 
@@ -395,7 +386,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 **Look**
 
 - [x] An easier way to get logos, without naming them by hand
-- [x] Logos made by the wheel itself, without scripts
+- [x] Logos and the game's font made by the wheel itself, without scripts
+- [x] Your own logos from a folder, while the game runs
 - [x] Presets to switch between, including GTA V's, and your own saved ones
 - [x] Custom colors by hex code, and a color of their own for the seek bars
 - [x] Fix logos that sit off centre (Back Country Radio, AfroBank FM) or look stretched (Stockyard FM)
@@ -433,10 +425,12 @@ This makes `RadioWheel.asi` and `RadioWheelMenu.dll` in `build/Release`.
 | `src/lang.h` | The translations of the settings pages and the controls |
 | `src/stations.h` | Favorites, order and hidden stations, shared with the Menyoo page |
 | `src/ondemand.h` | The podcast episodes |
-| `src/gamelogos.cpp`, `gametex.h` | Making the logos from the game's files |
+| `src/gamelogos.cpp`, `gametex.h` | Making the logos, from the game's files and from your own pictures |
+| `src/gameunpack.cpp` | Having the game unpack The Vault Radio's logo |
+| `src/gamefont.cpp` | Making the font, from the game's memory |
 | `src/camera.h`, `gametext.h`, `ring.h` | Holding the camera, drawing text, drawing the ring |
 | `menyoo/menu.cpp` | The Menyoo page |
-| `tools/` | Scripts for logos, the font and the images |
+| `tools/` | Scripts used in development; nobody needs them to play |
 | `SDK/` | ViceHook's plugin SDK, and Kerosene's addon header |
 
 How station switching works is explained at the top of [plugin.cpp](src/plugin.cpp).

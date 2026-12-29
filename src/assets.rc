@@ -1,0 +1,5 @@
+#include <windows.h>
+// The pictures the wheel writes to its folder when they are not there (ownFiles in plugin.cpp)
+BADGE_ROUND RCDATA "../assets/badge_round.png"
+BADGE_SQUARE RCDATA "../assets/badge_square.png"
+OFF RCDATA "../assets/off.png"

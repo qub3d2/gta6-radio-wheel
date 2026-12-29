@@ -35,6 +35,7 @@
 #include "stations.h"
 #include "radiolink.h"
 #include "nowplaying.h"
+#include "gamefont.h"
 #include "gamelogos.h"
 #include "spotify.h"
 #include "natives.h"
@@ -939,6 +940,7 @@ void onUnload() {
     srcblock::releaseAll(g_base);
     nowplaying::stop();
     gamelogos::stop();
+    gamefont::stop();
     podSave();
     muffle::frame(false);
     slowDown(false);
@@ -1518,7 +1520,10 @@ std::string stationLabel(int i) {
     if (!name.empty()) return name;
     if (isSpotify(i)) return "Spotify";
     name = gameText(static_cast<uint32_t>(key));
-    if (!name.empty()) return name;
+    if (!name.empty()) {
+        const std::string mine = iniGet("Names", name.c_str(), "");  // by the game's name for it too: Flash FM=My Station
+        return mine.empty() ? name : mine;
+    }
     if (isCustom(i)) return "Custom";  // the mod names it through its own text label; this is for until it does
     static std::vector<int> logged;
     bool seen = false;
@@ -1554,6 +1559,29 @@ uint32_t iniColor(const char* key, const char* name, uint32_t def) {
 }
 
 std::map<std::string, uint32_t> g_ringKnown;  // ringRgb's, by logo file; emptied when the ini changes
+
+// The three pictures that come with the wheel are in the plugin itself, and written where they are missing: the .asi is all
+// there is to install.
+void ownFiles() {
+    const std::string dir = g_dir + "RadioWheel\\";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    HMODULE me = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&ownFiles), &me);
+    const struct { const char *file, *name; } all[] = {{"badge_round.png", "BADGE_ROUND"}, {"badge_square.png", "BADGE_SQUARE"}, {"off.png", "OFF"}};
+    for (const auto& a : all) {
+        if (GetFileAttributesA((dir + a.file).c_str()) != INVALID_FILE_ATTRIBUTES) continue;
+        const HRSRC r = FindResourceA(me, a.name, MAKEINTRESOURCEA(10));  // RT_RCDATA
+        const HGLOBAL h = r ? LoadResource(me, r) : nullptr;
+        const void* const p = h ? LockResource(h) : nullptr;
+        if (!p) continue;
+        if (FILE* f = fopen((dir + a.file).c_str(), "wb")) {
+            fwrite(p, 1, SizeofResource(me, r), f);
+            fclose(f);
+        } else {
+            logf("RadioWheel\\%s could not be written: is the mods folder read only?", a.file);
+        }
+    }
+}
 
 // Read at the start and whenever RadioWheel.ini changes.
 void loadLook() {
@@ -1614,7 +1642,7 @@ void loadLook() {
     if (GetFileAttributesA(star.c_str()) != INVALID_FILE_ATTRIBUTES || writeStar(star)) g_texStar = createTexture(star.c_str());
 }
 
-// RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (tools/cut_logos.py, grey_logos.py)
+// RadioWheel\logos\<round or square, _bw for black and white>\<name hash>.png (gamelogos.h)
 const char* const kSpotifyFile = "spotify.png";
 
 // The cover of Spotify's song, where the Spotify mod is set to show covers. Asks for it, so to be called while it is
@@ -1643,7 +1671,7 @@ int logoFile(const std::string& file, bool open = true) {
     }
     // createTexture takes milliseconds on ViceHook 0.13, and a path keeps its id: asked once
     static std::map<std::string, std::pair<int, ULONGLONG>> made;  // the id, and when one that failed is tried again
-    const std::string path = g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + file;
+    const std::string path = g_dir + "RadioWheel\\logos\\" + (g_on[kRound] ? "round" : "square") + (g_on[kColor] ? "\\" : "_bw\\") + gamelogos::own(file);
     const auto known = made.find(path);
     if (known != made.end() && (known->second.first >= 0 || GetTickCount64() < known->second.second)) return known->second.first;
     int id = createTexture(path.c_str());
@@ -1684,8 +1712,9 @@ uint32_t stationRgb(const Slot& s) {
     }
     if (!own.empty()) logf("[RingColors] %s=%s is neither a colour name nor RRGGBB", s.label.c_str(), own.c_str());
     // Afro Bank FM: the green of its map, which the white and grey around it outweigh
-    if (_stricmp(s.file.c_str(), "f3992334.png") == 0) return g_ringKnown[s.file] = 0x399B48;
-    if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + s.file, &rgb) && !mainColor(g_dir + "RadioWheel\\logos\\square\\" + s.file, &rgb) &&
+    if (_stricmp(gamelogos::own(s.file).c_str(), "f3992334.png") == 0) return g_ringKnown[s.file] = 0x399B48;
+    const std::string logo = gamelogos::own(s.file);
+    if (!mainColor(g_dir + "RadioWheel\\logos\\round\\" + logo, &rgb) && !mainColor(g_dir + "RadioWheel\\logos\\square\\" + logo, &rgb) &&
         s.file == kSpotifyFile)
         mainColor(spotify::icon(g_dir + "RadioWheel\\", true, true), &rgb);
     return g_ringKnown[s.file] = rgb;
@@ -1695,7 +1724,7 @@ uint32_t stationRgb(const Slot& s) {
 // colours found before they were there are forgotten.
 void logoNews() {
     static int known = 0;
-    for (std::string line; gamelogos::news(&line);) logf("%s", line.c_str());
+    for (std::string line; gamelogos::news(&line) || gamefont::news(&line);) logf("%s", line.c_str());
     if (gamelogos::written() == known) return;
     known = gamelogos::written();
     g_ringKnown.clear();
@@ -1759,7 +1788,7 @@ void wheelText(const std::string& t, float x, float y, float size, float room, f
     if (plain) fx.bits = kFxOutline, fx.rgb = dark ? 0xFFFFFF : 0;
     hint::g_mono = !g_on[kColorPrompts];
     const std::string key = std::to_string(em) + "/" + std::to_string(most) + "/" + std::to_string(g_textRgb) +
-                            fx.tag(g_textRgb) + g_font.tag + (hint::g_mono ? "/m/" : "/") + t;
+                            fx.tag(g_textRgb) + g_font.tag + (hint::g_mono ? "/m" : "") + (gamefont::made() ? "/f/" : "/") + t;
     Line& l = lines[key];
     if (l.tex < 0 && (!l.tried || GetTickCount64() - l.tried > 1000)) {  // failed: again a second later
         const std::string dir = g_dir + "RadioWheel\\";
@@ -2766,6 +2795,7 @@ void selfTest() {
 }
 
 void scriptMain() {
+    ownFiles();
     loadLook();
     g_sitesOk = checkSites();
     if (_stricmp(iniGet("RadioWheel", "SoundProbe", "no").c_str(), "yes") == 0) probe::start();
@@ -2774,7 +2804,8 @@ void scriptMain() {
     podRestore();
     readStations();
     const std::string gameFolder = iniGet("RadioWheel", "GameFolder", "auto");
-    gamelogos::start(g_dir + "RadioWheel\\", _stricmp(gameFolder.c_str(), "auto") == 0 ? "" : gameFolder);
+    if (g_sitesOk) gamefont::start(g_dir + "RadioWheel\\", g_base);
+    gamelogos::start(g_dir + "RadioWheel\\", _stricmp(gameFolder.c_str(), "auto") == 0 ? "" : gameFolder, g_sitesOk ? g_base : nullptr);
     {
         char exe[MAX_PATH] = "";
         GetModuleFileNameA(nullptr, exe, sizeof exe);
