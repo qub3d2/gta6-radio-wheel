@@ -24,6 +24,7 @@
 // The [Names] section of RadioWheel.ini can give a key another name.
 
 #include "gamepad.h"
+#include "padkind.h"
 #include "camera.h"
 #include "gametext.h"
 #include "hints.h"
@@ -90,37 +91,12 @@ std::atomic<bool> g_volHeld[2];
 
 // Marks for the icons in a hint line (hints.h); empty for a key or button that isn't set.
 std::string keyIcon(const std::string& name) { return name.empty() ? "" : "{k:" + name + "}"; }
-// The controller's prompts. PadStyle: auto (what Kerosene says the pad is, else a Sony pad plugged in), xbox, playstation.
+// The controller's prompts. PadStyle: auto (the controller that was used last, padkind.h), xbox, playstation, keyboard.
 int g_padStyle = 0;
-std::atomic<int> g_keroPadKind{0};  // kerosene.h: 1 Xbox, 2 PlayStation, 0 not known
 std::atomic<bool> g_psPad{false};
-bool sonyPadHere() {  // a DualSense or DualShock among the HID devices
-    UINT n = 0;
-    if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || !n) return false;
-    std::vector<RAWINPUTDEVICELIST> list(n);
-    const UINT got = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
-    if (got == static_cast<UINT>(-1)) return false;
-    for (UINT i = 0; i < got; ++i) {
-        if (list[i].dwType != RIM_TYPEHID) continue;
-        char name[512] = {};
-        UINT size = sizeof name - 1;
-        if (GetRawInputDeviceInfoA(list[i].hDevice, RIDI_DEVICENAME, name, &size) == static_cast<UINT>(-1)) continue;
-        _strupr_s(name);
-        if (strstr(name, "VID_054C") || strstr(name, "VID&0002054C")) return true;  // USB, Bluetooth
-    }
-    return false;
-}
 // Whether the controls show the controller's buttons. PadStyle xbox and playstation: always. keyboard: never.
 // auto: while the wheel was opened with the controller.
 bool padPrompts(bool padInUse) { return g_padStyle == 1 || g_padStyle == 2 || (g_padStyle == 0 && padInUse); }
-void padStyleTick() {
-    static ULONGLONG next = 0;
-    const ULONGLONG now = GetTickCount64();
-    if (now < next) return;
-    next = now + 3000;
-    const int kero = g_keroPadKind.load();
-    g_psPad = g_padStyle == 2 || (g_padStyle == 0 && (kero ? kero == 2 : sonyPadHere()));
-}
 std::string padIcon(const std::string& name) {
     if (name.empty()) return "";
     if (g_psPad.load()) {
@@ -2315,6 +2291,24 @@ void stopFilter() {
     g_blur.stop();
 }
 
+// Which buttons the controls show, each tick
+void padStyleTick(WORD sony, WORD all) {
+    static padkind::Tracker pad;
+    static ULONGLONG next = 0;
+    static int told = -1;
+    const ULONGLONG now = GetTickCount64();
+    pad.tick(sony, all, padreader::live(), now, padkind::devices);
+    int kind = pad.kind;
+    if (!kind) {  // nothing pressed yet
+        static int guess = 0;
+        if (now >= next) guess = padkind::guess(), next = now + 3000;
+        kind = guess;
+    } else if (kind != told) {
+        logf("controller: %s in use", (told = kind) == padkind::kPlayStation ? "a PlayStation pad" : "an Xbox pad, or one like it,");
+    }
+    g_psPad = g_padStyle == 2 || (g_padStyle == 0 && kind == padkind::kPlayStation);
+}
+
 // The controller's way in: hold D-pad Left (PadComboPress), which is the game's own radio menu. With LB (PadComboHold)
 // held first, D-pad Left is left to the game and its menu comes up instead.
 // With ViceHook's blockGamePad (patches/vicehook-block-game-pad.patch) the wheel's buttons are kept from the game, and
@@ -2339,10 +2333,10 @@ public:
         if (!block && !told) logf("this ViceHook.dll has no blockGamePad: the game sees the wheel's controller buttons too");
         told = true;
         if (!getPadState(&pad)) pad = {};
-        padreader::merge(&pad);
+        const WORD sony = padreader::merge(&pad);
         // The game's own pad comes last. A ViceHook with blockGamePad keeps buttons from it, so it is no guide there.
         if (!block && g_sitesOk) gamepad::merge(g_base, &pad);
-        padStyleTick();
+        padStyleTick(sony, pad.buttons);
         const bool lb = pad.buttons & g_pad.hold, left = pad.buttons & g_pad.press;
         const ULONGLONG now = GetTickCount64();
         const bool usable = g_on[kPadCombo] && !away;

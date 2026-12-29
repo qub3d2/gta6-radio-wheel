@@ -361,10 +361,6 @@ std::string filesNow() {
 }
 
 void KEROSENE_CALL onTick(void*, double) {
-    if (KEROSENE_API_HAS(api, pad_state) && api->pad_state) {  // which controller it is, for the wheel's prompts
-        KeroPadStateV1 pad = {sizeof pad};
-        g_keroPadKind = api->pad_state(ctx, &pad) == KEROSENE_OK && pad.connected ? (pad.kind == KEROSENE_PAD_KIND_PLAYSTATION ? 2 : 1) : 0;
-    }
     const bool open = KEROSENE_API_HAS(api, get_state) && (api->get_state(ctx) & KEROSENE_STATE_MENU_OPEN);
     if (open && !g_keroMenu && filesNow() != listedFrom) stale = true;  // changed on the wheel or by hand since
     g_keroMenu = open;
@@ -481,7 +477,6 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
 KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     g_keroMenu = false;
     g_keroPreview = false;
-    g_keroPadKind = 0;
     kero::api = nullptr;
 }
 }

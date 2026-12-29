@@ -19,7 +19,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
 - **Radio on with the engine off.** A middle click on the wheel, or B on a controller, turns the radio on or off, also in a car that isn't running.
-- **Controls on screen**, with the keys, mouse buttons and controller buttons drawn as icons: Xbox or PlayStation buttons, to match your controller.
+- **Controls on screen**, with the keys, mouse buttons and controller buttons drawn as icons: Xbox or PlayStation buttons, whichever controller you have in your hands.
 - **In vehicles and on foot**, while you listen on headphones.
 - **Keyboard and mouse, or controller.**
 - **The camera stays still** while you choose, and the keys the wheel uses are kept from the game.
@@ -252,7 +252,7 @@ Vice City FM=FF5FA8
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
 | `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
 | `ColorPrompts` | `yes` | `yes`, `no` | The controller's face buttons in their own colors, or black and white |
-| `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by the controller: what Kerosene reports when it is installed, otherwise whether a DualSense or DualShock is connected |
+| `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by what you use: keys while the wheel is opened with the keyboard, PlayStation buttons for a DualShock or DualSense, and Xbox buttons for every other controller. It changes by itself when you pick up another one |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |

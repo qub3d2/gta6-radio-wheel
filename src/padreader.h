@@ -193,19 +193,29 @@ inline void look() {
     g_lookAt = now + (any ? 15000 : 3000);
 }
 
-// The wheel's pad: ViceHook's, with what the pads read here add
-inline void merge(VhPad* pad) {
+// One of them sends reports
+inline bool live() {
+    for (const Pad& p : g_pads)
+        if (p.file != INVALID_HANDLE_VALUE && p.at && GetTickCount64() - p.at <= 500) return true;
+    return false;
+}
+
+// The wheel's pad: ViceHook's, with what the pads read here add. Returns the buttons these have down.
+inline WORD merge(VhPad* pad) {
+    WORD down = 0;
     look();
     for (Pad& p : g_pads) {
         VhPad mine;
         if (!read(p, &mine)) continue;
         auto reach = [](SHORT x, SHORT y) { return static_cast<int>(x) * x + static_cast<int>(y) * y; };
         pad->buttons |= mine.buttons;
+        down |= mine.buttons;
         if (mine.leftTrigger > pad->leftTrigger) pad->leftTrigger = mine.leftTrigger;
         if (mine.rightTrigger > pad->rightTrigger) pad->rightTrigger = mine.rightTrigger;
         if (reach(mine.thumbLX, mine.thumbLY) > reach(pad->thumbLX, pad->thumbLY)) pad->thumbLX = mine.thumbLX, pad->thumbLY = mine.thumbLY;
         if (reach(mine.thumbRX, mine.thumbRY) > reach(pad->thumbRX, pad->thumbRY)) pad->thumbRX = mine.thumbRX, pad->thumbRY = mine.thumbRY;
     }
+    return down;
 }
 
 }  // namespace padreader

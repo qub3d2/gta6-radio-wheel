@@ -415,7 +415,7 @@ extern "C" __declspec(dllexport) int32_t menyoo_plugin_init(const MenyooPluginAp
             api->add_action(aligns, kAligns[i], i == 1 ? "Centered under the wheel" : "In that bottom corner of the screen", onAlign, i);
     if (uint32_t styles = api->register_child_submenu(pages[kControls], "Controller Buttons", "Xbox or PlayStation buttons in the controls"))
         for (uintptr_t i = 0; i < static_cast<uintptr_t>(kPadStyleCount); ++i)
-            api->add_action(styles, kPadStyles[i], i == 3 ? "Keys and mouse buttons, also while a controller is used" : i ? "Always show these buttons" : "Go by the controller that is plugged in", onPadStyle, i);
+            api->add_action(styles, kPadStyles[i], i == 3 ? "Keys and mouse buttons, also while a controller is used" : i ? "Always show these buttons" : "Go by the controller you are using", onPadStyle, i);
     if (uint32_t combos = api->register_child_submenu(pages[kWheel], "Controller Button", "Held, it opens the wheel. With the other button held first it is left to the game"))
         for (uintptr_t i = 0; i < sizeof kCombos / sizeof *kCombos; ++i)
             api->add_action(combos, (std::string(kCombos[i][1]) + " (" + kCombos[i][0] + " first: game's)").c_str(), "Use this button", onCombo, i);
