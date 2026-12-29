@@ -1,13 +1,14 @@
-// A DualShock 4 on Bluetooth, read by the wheel itself. ViceHook (0.15 at least) reads a PlayStation pad's reports into
-// 128 bytes, and Windows refuses a read shorter than the pad's report: 547 bytes for this one. Its reads fail, and
-// getPadState shows a pad with nothing pressed. Only pads with reports that long are read here: ViceHook has the rest.
-// Read from the script's tick with reads that never wait, so there is no thread to stop on unload.
+// PlayStation pads, read by the wheel itself: DualShock 4 and DualSense, on USB and on Bluetooth. What getPadState gives
+// for them depends on the loader: ViceHook 0.15 can't read a DualShock 4 on Bluetooth (its reports are longer than the
+// 128 bytes it asks for), and the ViceHook that comes with VISE knows XInput pads only. Read from the script's tick with
+// reads that never wait, so there is no thread to stop on unload.
 #pragma once
 #include <windows.h>
 
 #include <hidsdi.h>
 #include <setupapi.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -17,13 +18,25 @@
 
 namespace padreader {
 
-const size_t kViceHookReads = 128;
+struct Pad {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    OVERLAPPED ov{};
+    std::vector<uint8_t> buf;
+    std::wstring path;
+    bool reading = false;  // a read is under way
+    bool sense = false;    // a DualSense
+    bool usb = false;
+    VhPad state{};
+    ULONGLONG at = 0;
+};
 
-// A DualShock 4's report as a pad state; false for a report that holds none. Layouts as in ViceHook's hidpad.h.
-inline bool parse(const uint8_t* r, size_t n, VhPad* out) {
+// A report as a pad state; false for a report that holds none. Layouts as in ViceHook's hidpad.h.
+inline bool parse(const uint8_t* r, size_t n, bool sense, bool usb, VhPad* out) {
     size_t sticks, l2, r2, b0, b1;
-    if (n >= 12 && r[0] == 0x11) sticks = 3, l2 = 10, r2 = 11, b0 = 7, b1 = 8;  // Bluetooth, full
-    else if (n >= 10 && r[0] == 0x01) sticks = 1, l2 = 8, r2 = 9, b0 = 5, b1 = 6;  // Bluetooth, short
+    if (sense && usb && n >= 11 && r[0] == 0x01) sticks = 1, l2 = 5, r2 = 6, b0 = 8, b1 = 9;
+    else if (sense && n >= 12 && r[0] == 0x31) sticks = 2, l2 = 6, r2 = 7, b0 = 9, b1 = 10;  // Bluetooth, full
+    else if (!sense && n >= 12 && r[0] == 0x11) sticks = 3, l2 = 10, r2 = 11, b0 = 7, b1 = 8;  // Bluetooth, full
+    else if (n >= 10 && r[0] == 0x01) sticks = 1, l2 = 8, r2 = 9, b0 = 5, b1 = 6;  // Bluetooth, short, and a DualShock 4 on USB
     else return false;
     auto axis = [](uint8_t v, bool flip) {
         const int s = (flip ? 127 - static_cast<int>(v) : static_cast<int>(v) - 128) * 258;
@@ -50,34 +63,34 @@ inline bool parse(const uint8_t* r, size_t n, VhPad* out) {
     return true;
 }
 
-inline HANDLE g_pad = INVALID_HANDLE_VALUE;
-inline OVERLAPPED g_ov{};
-inline std::vector<uint8_t> g_buf;
-inline bool g_reading = false;  // a read is under way
-inline VhPad g_state{};
-inline ULONGLONG g_at = 0, g_lookAt = 0;
+const int kPads = 4;
+inline Pad g_pads[kPads];
+inline ULONGLONG g_lookAt = 0;  // when to look for pads again
 inline void (*g_log)(const char*, ...) = nullptr;
 
-inline void stop() {
-    if (g_pad == INVALID_HANDLE_VALUE) return;
-    if (g_reading) {  // the read writes into g_buf and g_ov: it has to be over before they go
+inline void close(Pad& p) {
+    if (p.file == INVALID_HANDLE_VALUE) return;
+    if (p.reading) {  // the read writes into buf and ov: it has to be over before they go
         DWORD got = 0;
-        CancelIoEx(g_pad, &g_ov);
-        GetOverlappedResult(g_pad, &g_ov, &got, TRUE);
+        CancelIoEx(p.file, &p.ov);
+        GetOverlappedResult(p.file, &p.ov, &got, TRUE);
     }
-    CloseHandle(g_pad);
-    if (g_ov.hEvent) CloseHandle(g_ov.hEvent);
-    g_pad = INVALID_HANDLE_VALUE, g_ov = {}, g_reading = false, g_state = {}, g_at = 0;
+    CloseHandle(p.file);
+    if (p.ov.hEvent) CloseHandle(p.ov.hEvent);
+    p = Pad{};
+}
+inline void stop() {
+    for (Pad& p : g_pads) close(p);
 }
 
-// The first DualShock 4 with reports longer than ViceHook reads
+// Opens the PlayStation pads that aren't open yet
 inline void find() {
     GUID hid;
     HidD_GetHidGuid(&hid);
     HDEVINFO set = SetupDiGetClassDevsW(&hid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (set == INVALID_HANDLE_VALUE) return;
     SP_DEVICE_INTERFACE_DATA d{sizeof(d)};
-    for (DWORD i = 0; g_pad == INVALID_HANDLE_VALUE && SetupDiEnumDeviceInterfaces(set, nullptr, &hid, i, &d); i++) {
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &hid, i, &d); i++) {
         DWORD need = 0;
         SetupDiGetDeviceInterfaceDetailW(set, &d, nullptr, 0, &need, nullptr);
         if (!need) continue;
@@ -85,14 +98,26 @@ inline void find() {
         auto* det = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(mem.data());
         det->cbSize = sizeof(*det);
         if (!SetupDiGetDeviceInterfaceDetailW(set, &d, det, need, nullptr, nullptr)) continue;
+        std::wstring path = det->DevicePath;
+        for (wchar_t& c : path) c = static_cast<wchar_t>(towlower(c));
+        if (path.find(L"054c") == std::wstring::npos) continue;  // Sony's; opening every device would take a moment
+        Pad* free = nullptr;
+        bool open = false;
+        for (Pad& p : g_pads) {
+            if (p.file == INVALID_HANDLE_VALUE) free = free ? free : &p;
+            else open |= p.path == path;
+        }
+        if (open || !free) continue;
         HANDLE h = CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
         HIDD_ATTRIBUTES a{sizeof(a)};
         PHIDP_PREPARSED_DATA pre = nullptr;
         HIDP_CAPS caps{};
-        bool mine = HidD_GetAttributes(h, &a) && a.VendorID == 0x054C && (a.ProductID == 0x05C4 || a.ProductID == 0x09CC);
+        bool mine = HidD_GetAttributes(h, &a) && a.VendorID == 0x054C;
+        const bool sense = mine && (a.ProductID == 0x0CE6 || a.ProductID == 0x0DF2);  // and the Edge
+        mine = mine && (sense || a.ProductID == 0x05C4 || a.ProductID == 0x09CC);
         if (mine && HidD_GetPreparsedData(h, &pre)) {
-            mine = HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.InputReportByteLength > kViceHookReads;
+            mine = HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.InputReportByteLength >= 10;
             HidD_FreePreparsedData(pre);
         } else {
             mine = false;
@@ -103,68 +128,84 @@ inline void find() {
                         nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
         HidD_SetNumInputBuffers(h, 2);  // only the newest reports are of use
-        g_pad = h;
-        g_buf.assign(caps.InputReportByteLength, 0);
-        g_ov = {};
-        g_ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        g_reading = false;
-        if (g_log) g_log("controller: a DualShock 4 on Bluetooth is read by the wheel itself (%u-byte reports)", caps.InputReportByteLength);
+        free->file = h;
+        free->path = path;
+        free->sense = sense;
+        free->usb = caps.InputReportByteLength == 64;
+        free->buf.assign(caps.InputReportByteLength, 0);
+        free->ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (g_log) g_log("controller: a %s on %s is read by the wheel itself (%u-byte reports)", sense ? "DualSense" : "DualShock 4",
+                         free->usb ? "USB" : "Bluetooth", caps.InputReportByteLength);
     }
     SetupDiDestroyDeviceInfoList(set);
 }
 
 // Called every tick. True with the pad's state while it sends reports.
-inline bool read(VhPad* out) {
+inline bool read(Pad& p, VhPad* out) {
+    if (p.file == INVALID_HANDLE_VALUE) return false;
     const ULONGLONG now = GetTickCount64();
-    if (g_pad == INVALID_HANDLE_VALUE) {
-        if (now < g_lookAt) return false;
+    const auto gone = [&] {  // turned off, unplugged or out of reach
+        if (g_log) g_log("controller: the %s is gone", p.sense ? "DualSense" : "DualShock 4");
+        p.reading = false;
+        close(p);
         g_lookAt = now + 3000;
-        find();
-        if (g_pad == INVALID_HANDLE_VALUE) return false;
-    }
+        return false;
+    };
     for (int i = 0; i < 64; i++) {  // every report that has come since the last tick: the last one counts
         DWORD got = 0;
-        if (!g_reading) {
-            ResetEvent(g_ov.hEvent);
-            if (ReadFile(g_pad, g_buf.data(), static_cast<DWORD>(g_buf.size()), nullptr, &g_ov)) {
-                if (!GetOverlappedResult(g_pad, &g_ov, &got, FALSE)) got = 0;
+        if (!p.reading) {
+            ResetEvent(p.ov.hEvent);
+            if (ReadFile(p.file, p.buf.data(), static_cast<DWORD>(p.buf.size()), nullptr, &p.ov)) {
+                if (!GetOverlappedResult(p.file, &p.ov, &got, FALSE)) got = 0;
             } else if (GetLastError() == ERROR_IO_PENDING) {
-                g_reading = true;
+                p.reading = true;
                 break;
-            } else {  // turned off or out of reach
-                if (g_log) g_log("controller: the DualShock 4 is gone");
-                stop();
-                g_lookAt = now + 3000;
-                return false;
+            } else {
+                return gone();
             }
-        } else if (GetOverlappedResult(g_pad, &g_ov, &got, FALSE)) {
-            g_reading = false;
+        } else if (GetOverlappedResult(p.file, &p.ov, &got, FALSE)) {
+            p.reading = false;
         } else if (GetLastError() == ERROR_IO_INCOMPLETE) {
             break;
         } else {
-            g_reading = false;
-            if (g_log) g_log("controller: the DualShock 4 is gone");
-            stop();
-            g_lookAt = now + 3000;
-            return false;
+            return gone();
         }
-        if (got && parse(g_buf.data(), got, &g_state)) g_at = now;
+        if (got && parse(p.buf.data(), got, p.sense, p.usb, &p.state)) p.at = now;
     }
-    if (now - g_at > 500) return false;  // a pad that is on sends reports all the time
-    *out = g_state;
+    if (now - p.at > 500) return false;  // a pad that is on sends reports all the time
+    *out = p.state;
     return true;
 }
 
-// The wheel's pad: ViceHook's, with what the pad read here adds
+// Every few seconds, and soon after a device was plugged in or removed
+inline void look() {
+    if (g_lookAt == ~0ull) return;
+    static UINT devices = 0;
+    UINT n = 0;
+    GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST));
+    const ULONGLONG now = GetTickCount64();
+    if (n != devices) g_lookAt = (std::min)(g_lookAt, now + (devices ? 500 : 0));
+    devices = n;
+    if (now < g_lookAt) return;
+    find();
+    bool any = false;
+    for (const Pad& p : g_pads) any |= p.file != INVALID_HANDLE_VALUE;
+    g_lookAt = now + (any ? 15000 : 3000);
+}
+
+// The wheel's pad: ViceHook's, with what the pads read here add
 inline void merge(VhPad* pad) {
-    VhPad mine;
-    if (!read(&mine)) return;
-    auto reach = [](SHORT x, SHORT y) { return static_cast<int>(x) * x + static_cast<int>(y) * y; };
-    pad->buttons |= mine.buttons;
-    if (mine.leftTrigger > pad->leftTrigger) pad->leftTrigger = mine.leftTrigger;
-    if (mine.rightTrigger > pad->rightTrigger) pad->rightTrigger = mine.rightTrigger;
-    if (reach(mine.thumbLX, mine.thumbLY) > reach(pad->thumbLX, pad->thumbLY)) pad->thumbLX = mine.thumbLX, pad->thumbLY = mine.thumbLY;
-    if (reach(mine.thumbRX, mine.thumbRY) > reach(pad->thumbRX, pad->thumbRY)) pad->thumbRX = mine.thumbRX, pad->thumbRY = mine.thumbRY;
+    look();
+    for (Pad& p : g_pads) {
+        VhPad mine;
+        if (!read(p, &mine)) continue;
+        auto reach = [](SHORT x, SHORT y) { return static_cast<int>(x) * x + static_cast<int>(y) * y; };
+        pad->buttons |= mine.buttons;
+        if (mine.leftTrigger > pad->leftTrigger) pad->leftTrigger = mine.leftTrigger;
+        if (mine.rightTrigger > pad->rightTrigger) pad->rightTrigger = mine.rightTrigger;
+        if (reach(mine.thumbLX, mine.thumbLY) > reach(pad->thumbLX, pad->thumbLY)) pad->thumbLX = mine.thumbLX, pad->thumbLY = mine.thumbLY;
+        if (reach(mine.thumbRX, mine.thumbRY) > reach(pad->thumbRX, pad->thumbRY)) pad->thumbRX = mine.thumbRX, pad->thumbRY = mine.thumbRY;
+    }
 }
 
 }  // namespace padreader

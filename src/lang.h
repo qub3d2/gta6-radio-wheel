@@ -461,6 +461,8 @@ const Translation kTranslation[] = {
     {"All Stations", "Все станции", "Todas las emisoras", "所有电台"},
     {": Radio On", ": Включить радио", ": Encender la radio", ": 打开电台"},
     {": Radio Off", ": Выключить радио", ": Apagar la radio", ": 关闭电台"},
+    {": Volume ", ": Громкость ", ": Volumen ", ": 音量 "},
+    {"Volume ", "Громкость ", "Volumen ", "音量 "},
     {"Radio off", "Радио выключено", "Radio apagada", "电台关闭"},
     {": Next Episode (", ": Следующий выпуск (", ": Episodio siguiente (", ": 下一集 ("},
     {": Previous Episode (", ": Предыдущий выпуск (", ": Episodio anterior (", ": 上一集 ("},

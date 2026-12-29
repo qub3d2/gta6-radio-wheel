@@ -23,6 +23,7 @@
 // Station names: GET_RADIO_STATION_NAME returns a 32-bit key, which the game's own text lookup turns into the name.
 // The [Names] section of RadioWheel.ini can give a key another name.
 
+#include "gamepad.h"
 #include "camera.h"
 #include "gametext.h"
 #include "hints.h"
@@ -81,6 +82,11 @@ enum PodKey { kNextKey, kPrevKey, kPlayKey, kPodKeys };
 std::atomic<int> g_podVk[kPodKeys] = {VK_SPACE, VK_CONTROL, VK_SHIFT};
 std::atomic<int> g_podPresses[kPodKeys];
 std::string g_podKeyName[kPodKeys] = {"SPACE", "CTRL", "SHIFT"};
+// The RadioVolume mod's keys, volume up and down (radiovolume.h): 0 while there is nothing for them to do
+std::atomic<bool> g_volKeys{false};  // the wheel is up: they are ours
+std::atomic<int> g_volVk[2];
+std::atomic<int> g_volPresses[2];
+std::atomic<bool> g_volHeld[2];
 
 // Marks for the icons in a hint line (hints.h); empty for a key or button that isn't set.
 std::string keyIcon(const std::string& name) { return name.empty() ? "" : "{k:" + name + "}"; }
@@ -814,6 +820,7 @@ void laterTick() {
 // ---- mouse capture -----------------------------------------------------------------------------------------
 
 LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) (wp == WM_MOUSEMOVE ? gamepad::g_mouseAt : gamepad::g_keyAt) = GetTickCount64();
     if (code == HC_ACTION && g_capture.load()) {
         if (wp == WM_MOUSEMOVE) {
             auto* m = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
@@ -868,24 +875,33 @@ bool sameKey(int want, DWORD vk) {
 LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp) {
     static bool down[256], ours[256];  // held; its press was kept from the game
     if (code == HC_ACTION) {
+        gamepad::g_keyAt = GetTickCount64();
         const DWORD vk = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp)->vkCode & 0xFF;
-        int which = -1;
+        int which = -1, vol = -1;
         for (int i = 0; i < kPodKeys; ++i)
             if (sameKey(g_podVk[i].load(), vk)) which = i;
-        if (which >= 0) {
+        for (int i = 0; i < 2; ++i)
+            if (sameKey(g_volVk[i].load(), vk)) vol = i;
+        if (which >= 0 || vol >= 0) {
             if (wp == WM_KEYUP || wp == WM_SYSKEYUP) {
                 // the game gets the release of every press it saw, and of no other, also after the wheel has closed
                 const bool keep = ours[vk];
                 down[vk] = ours[vk] = false;
+                if (vol >= 0) g_volHeld[vol] = false;
                 if (keep) return 1;
             } else {
-                const bool page = g_podKeys.load() && gameInFront();
+                const bool page = which >= 0 && g_podKeys.load() && gameInFront();
+                const bool volume = !page && vol >= 0 && g_volKeys.load() && gameInFront();
+                if (!down[vk] && volume) {
+                    ours[vk] = g_volHeld[vol] = true;
+                    ++g_volPresses[vol];
+                }
                 if (!down[vk] && page) {  // a key already held when the page comes up (the handbrake) isn't a press
                     ours[vk] = true;
                     ++g_podPresses[which];
                 }
                 down[vk] = true;
-                if (ours[vk] || page) return 1;
+                if (ours[vk] || page || volume) return 1;
             }
         }
     }
@@ -929,6 +945,7 @@ void podSave();
 #include "soundprobe.h"
 #include "menusound.h"
 #include "muffle.h"
+#include "radiovolume.h"
 #include "controlprobe.h"
 #include "padreader.h"
 #include "srcblock.h"
@@ -1854,8 +1871,8 @@ int barTexture(const std::string& name, const std::function<bool(const std::stri
     return made[name] = there ? createTexture(path.c_str()) : -1;
 }
 
-// A seek bar centred on (cx, y) with the time on either side.
-void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, bool playing, float opacity) {
+// A seek bar centred on (cx, y) with the time on either side, if `times`.
+void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, bool playing, float opacity, bool times = true) {
     const float aspect = windowAspect(), size = 0.032f * seekScale();
     const float w = (std::min)(room * 0.52f * g_num[kSeekSize], room * 0.9f) * g_num[kSeekLength], h = 0.011f * seekScale(), line = 0.002f, x = cx - w / 2 / aspect;
     auto tone = [&](uint32_t c, float a) { return c << 8 | static_cast<uint32_t>(255 * a * opacity); };
@@ -1898,9 +1915,19 @@ void seekBar(float cx, float y, float room, float at, float len, uint32_t rgb, b
         drawRect(x, y - h / 2, w / aspect, h, tone(0x606060, 0.8f));
         if (done > 0) drawRect(x, y - h / 2, w * done / aspect, h, tone(rgb, playing ? 1.0f : 0.6f));
     }
+    if (!times) return;
     const float side = (w / 2 + size * 0.4f) / aspect;  // from the bar outwards, so "1:02:03" keeps the same gap
     clockText(at, cx - side, y, size * 0.85f * g_num[kSeekText], opacity, -1);
     clockText(len, cx + side, y, size * 0.85f * g_num[kSeekText], opacity, 1);
+}
+
+// The volume, for a moment after it changed (RadioVolume): under the text in the middle, whose lower end is y.
+int g_volShown = -1;  // what is shown, -1 for nothing
+void volumeBar(float cx, float y, float room, uint32_t rgb, float shown) {
+    if (g_volShown < 0) return;
+    const float size = 0.032f * g_num[kTextSize] * 0.8f, line = size * 1.3f;
+    wheelText(tr("Volume ") + std::to_string(g_volShown * 10) + "%", cx, y + line * 0.8f, size, room, shown * g_num[kTextOpacity]);
+    seekBar(cx, y + line * 1.3f + seekRoom() / 2, room, static_cast<float>(g_volShown), static_cast<float>(radiovolume::kMost), rgb, true, shown * g_num[kSeekOpacity], false);
 }
 
 // A line of the text in the middle. size: its own size beside Text Size (Station Name Size and the like), 1 at 100 %.
@@ -1983,6 +2010,7 @@ void podText(const Slot& s, float cx, float cy, float room, float shown, bool pa
         wheelText(t, cx, y, fine, room, opacity * 0.85f);
         y += hint;
     }
+    volumeBar(cx, y - hint / 2, room, g_seekRing ? stationRgb(s) : g_seekRgb, shown);
 }
 
 // The custom radio's own keys for Custom (its radio.ini, [keys] of any section), as "Home / End: Song" lines.
@@ -2197,6 +2225,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         y += step * l.size;
     }
     if (len > 0) seekBar(cx, y + bar / 2, room, at, len, g_seekRing ? stationRgb(s) : g_seekRgb, true, shown * g_num[kSeekOpacity]);
+    volumeBar(cx, y + bar, room, g_seekRing ? stationRgb(s) : g_seekRgb, shown);
 }
 
 // Slow motion while the wheel is open. At 100 % the game's speed isn't touched, so it stays as another mod set it.
@@ -2298,6 +2327,10 @@ public:
     bool spotify = false;    // X and B change Spotify's song, by the Spotify mod
     VhPad pad{};
     WORD pressed = 0;  // of the wheel's own buttons below, since the last frame
+    // The radio pages' buttons as they are now, and the volume's: with the RadioVolume mod its two buttons change the
+    // volume, and what the wheel had on them goes to the shoulder buttons.
+    WORD star = 0, move = 0, power = 0, volume = 0;
+    std::string starName, moveName, powerName;
 
     void tick(bool open, bool pods) {
         static const auto block = reinterpret_cast<void (*)(WORD, BOOL)>(
@@ -2307,6 +2340,8 @@ public:
         told = true;
         if (!getPadState(&pad)) pad = {};
         padreader::merge(&pad);
+        // The game's own pad comes last. A ViceHook with blockGamePad keeps buttons from it, so it is no guide there.
+        if (!block && g_sitesOk) gamepad::merge(g_base, &pad);
         padStyleTick();
         const bool lb = pad.buttons & g_pad.hold, left = pad.buttons & g_pad.press;
         const ULONGLONG now = GetTickCount64();
@@ -2317,10 +2352,12 @@ public:
         wasLeft_ = left;
         held = usable && left && !gameMenu_ && now - downAt_ >= static_cast<ULONGLONG>(g_num[kPadHold]);
         const WORD podButtons = g_pad.page | g_pad.play | g_pad.next | g_pad.prev | g_pad.back | g_pad.ahead;
-        const WORD mine = !open ? 0 : pods ? podButtons : held ? g_pad.page | g_pad.power | (g_on[kEdit] ? g_pad.star | g_pad.move : 0) : 0;
+        share(pods, podButtons);
+        const WORD mine = !open ? 0 : pods ? podButtons | (held ? volume : 0) : held ? g_pad.page | power | volume | (g_on[kEdit] ? star | move : 0) : 0;
         pressed = pad.buttons & ~last_ & mine;
         spotify = open && !pods && spotifyButtons(pad.buttons);
         if (spotify) pressed &= ~0x6000;  // X and B
+        if (spotify && (volume & 0x6000)) volume = 0;
         last_ = pad.buttons;
         // The wheel's own buttons and the four face buttons are kept from the game while the wheel is up (a press
         // meant for the wheel would punch, jump or brake), and each until it is let go, also after the wheel closed.
@@ -2371,6 +2408,30 @@ public:
         if (buttons || closedAt_) block(buttons, closedAt_ != 0);
     }
 
+    // Which button does what with the RadioVolume mod there. The On Demand page and the page button go before it.
+    void share(bool pods, WORD podButtons) {
+        star = g_pad.star, move = g_pad.move, power = g_pad.power, volume = 0;
+        starName = g_pad.starName, moveName = g_pad.moveName, powerName = g_pad.powerName;
+        if (radiovolume::level() < 0) return;
+        const WORD its = radiovolume::g_keys.pads();
+        if (its & (g_pad.press | (pods ? podButtons : g_pad.page))) return;
+        volume = its;
+        if (pods) return;
+        const struct { WORD* bit; std::string* name; } own[] = {{&star, &starName}, {&power, &powerName}, {&move, &moveName}};
+        for (auto& o : own) {
+            if (!(*o.bit & its)) continue;
+            *o.bit = 0;
+            o.name->clear();
+            for (const char* free : {"LB", "RB"}) {
+                const WORD b = padFromName(free);
+                if (b & (its | g_pad.press | g_pad.page | star | move | power)) continue;
+                *o.bit = b;
+                *o.name = free;
+                break;
+            }
+        }
+    }
+
     // Hands back what was switched off for the wheel: on unload too
     void release(bool all = true) {
         if (all) srcblock::release(srcblock::g_left, g_base, srcblock::kPadLeft);
@@ -2386,6 +2447,48 @@ private:
     bool blocking_ = false;
     ULONGLONG closedAt_ = 0;  // last time the wheel was open; 0: the stick is the game's
 };
+
+// The volume with the RadioVolume mod there, each frame the wheel is up (radiovolume.h)
+void volumeTick(const PadCombo& combo, bool pods, bool menu) {
+    static ULONGLONG lastFrame = 0, changedAt = 0, stepAt = 0;
+    static int was = -1;
+    static WORD padWas = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - lastFrame > 500) was = -1, changedAt = 0, padWas = 0xFFFF;  // just opened
+    lastFrame = now;
+    int level = radiovolume::level();
+    const radiovolume::Keys& k = radiovolume::g_keys;
+    const int vk[2] = {k.up, k.down};
+    // in Kerosene's menu the arrow keys are the menu's
+    const bool keys = level >= 0 && !menu && vk[0] != g_key && vk[1] != g_key;
+    for (int i = 0; i < 2; ++i) g_volVk[i] = keys ? vk[i] : 0;
+    g_volKeys = keys;
+    g_volShown = -1;
+    if (level < 0) return;
+    if (keys)
+        for (const int key : vk) blockGameKey(key);
+
+    // On a page where the mod's buttons are the wheel's for something else, what the mod does with them is put back.
+    const bool padIsIts = combo.held && radiovolume::padIsIts();
+    if (pods && padIsIts && !combo.volume && was >= 0 && level != was) radiovolume::set(level = was);
+
+    const WORD down = combo.held ? combo.pad.buttons & combo.volume : 0, fresh = down & ~padWas;
+    padWas = combo.pad.buttons;
+    const bool byPad = !padIsIts && down != 0;
+    const int up = g_volPresses[0].exchange(0) > 0 || (byPad && (fresh & k.padUp)), low = g_volPresses[1].exchange(0) > 0 || (byPad && (fresh & k.padDown));
+    const int holdUp = g_volHeld[0].load() || (byPad && (down & k.padUp)), holdLow = g_volHeld[1].load() || (byPad && (down & k.padDown));
+    const bool press = up != low;
+    if (press || (holdUp != holdLow && !up && !low && now >= stepAt)) {
+        stepAt = now + (press ? 350 : 160);
+        const int next = (std::min)((std::max)(level + ((press ? up : holdUp) ? 1 : -1), 0), radiovolume::kMost);
+        if (next != level) radiovolume::set(next);
+        level = next;
+        changedAt = now;  // also at either end, to show that it is one
+    }
+    if (was >= 0 && level != was) changedAt = now;  // the mod's doing too
+    was = level;
+    if (changedAt && now - changedAt < 1800 && !radiovolume::sliderIsIts()) g_volShown = level;
+}
 
 // ---- the player's order, favorites and hidden stations ------------------------------------------------------------
 StationPrefs g_stations;  // stations.txt
@@ -2799,7 +2902,7 @@ void scriptMain() {
     loadLook();
     g_sitesOk = checkSites();
     if (_stricmp(iniGet("RadioWheel", "SoundProbe", "no").c_str(), "yes") == 0) probe::start();
-    padreader::g_log = logf;
+    padreader::g_log = gamepad::g_log = logf;
     if (_stricmp(iniGet("RadioWheel", "ControlProbe", "no").c_str(), "yes") == 0) controlprobe::start(g_base);
     podRestore();
     readStations();
@@ -2918,6 +3021,7 @@ void scriptMain() {
         combo.away = gameScreen || g_keroMenu.load();
         combo.tick(open, pods);
         controlprobe::tick(combo.pad.buttons);
+        if (!open) radiovolume::look();
         if (g_on[kOnDemand]) podTick();
         if (g_on[kQuickTap] && !open) heardTick();
         logoNews();
@@ -2948,7 +3052,7 @@ void scriptMain() {
         // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
         static bool power = false, spent = false;
         if (spent && !want) spent = false;
-        if (open && !pods && !carried && (g_power.exchange(0) > 0 || (combo.held && (combo.pressed & g_pad.power)))) power = spent = true;
+        if (open && !pods && !carried && (g_power.exchange(0) > 0 || (combo.held && (combo.pressed & combo.power)))) power = spent = true;
         if (!open) g_power = 0;
         if (spent) want = false;
         if (!open && want) {
@@ -2961,6 +3065,7 @@ void scriptMain() {
                     g_scrolled = 0;
                     for (auto& p : g_podPresses) p = 0;
                     g_clicks[0] = g_clicks[1] = 0;
+                    for (int i = 0; i < 2; ++i) g_volPresses[i] = 0, g_volHeld[i] = false;
                     edited = false;
                     g_dx = 0;
                     g_dy = 0;
@@ -3020,9 +3125,9 @@ void scriptMain() {
                 sel = wheelPick(g_shape, static_cast<int>(slots.size()), px, py);  // 0 at the bottom, clockwise
             }
             if (!pods) {
-                const bool star = g_clicks[0].exchange(0) > 0 || (combo.pressed & g_pad.star);
-                const bool pick = g_clicks[1].exchange(0) > 0 || (combo.pressed & g_pad.move);
-                const bool hold = g_button[1].load() || (combo.held && (combo.pad.buttons & g_pad.move));
+                const bool star = g_clicks[0].exchange(0) > 0 || (combo.pressed & combo.star);
+                const bool pick = g_clicks[1].exchange(0) > 0 || (combo.pressed & combo.move);
+                const bool hold = g_button[1].load() || (combo.held && (combo.pad.buttons & combo.move));
                 if (g_on[kEdit] && !carried && slots[sel].id) {
                     StationPref* s = findStation(g_stations, slots[sel].id);
                     if (star && s) {
@@ -3101,14 +3206,15 @@ void scriptMain() {
                     podSkip(ep, b ? -g_num[kSkip] : g_num[kSkip]);
                 }
             }
+            volumeTick(combo, pods, keroMenu);
             slowDown(true);
             std::vector<std::string> hints;
             if (g_on[kHints]) {
                 const bool pad = padPrompts(combo.held), favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
                 if (!pods && g_on[kEdit] && slots[sel].id) {
                     const auto free = [&](WORD button) { return !combo.spotify || !(button & 0x6000); };
-                    const std::string star = !pad ? mouseIcon('L') : free(g_pad.star) ? padIcon(g_pad.starName) : "";
-                    const std::string move = !pad ? mouseIcon('R') : free(g_pad.move) ? padIcon(g_pad.moveName) : "";
+                    const std::string star = !pad ? mouseIcon('L') : free(combo.star) ? padIcon(combo.starName) : "";
+                    const std::string move = !pad ? mouseIcon('R') : free(combo.move) ? padIcon(combo.moveName) : "";
                     std::string l;
                     if (!star.empty() && !carried) l = star + (slots[sel].favorite ? tr(": Unfavorite") : tr(": Favorite"));
                     if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? tr("Let Go of ") + move + tr(": Drop") : tr("Hold ") + move + tr(": Move"));
@@ -3133,8 +3239,13 @@ void scriptMain() {
                     if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": " + tr("On Demand");
                 }
                 if (!l.empty()) hints.push_back(l);
-                const std::string onOff = !pad ? mouseIcon('M') : combo.spotify && (g_pad.power & 0x6000) ? "" : padIcon(g_pad.powerName);
+                const std::string onOff = !pad ? mouseIcon('M') : combo.spotify && (combo.power & 0x6000) ? "" : padIcon(combo.powerName);
                 if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + tr(current == kOff ? ": Radio On" : ": Radio Off"));
+                if (const int level = radiovolume::level(); level >= 0 && (pad ? combo.volume != 0 : g_volKeys.load())) {
+                    const radiovolume::Keys& k = radiovolume::g_keys;
+                    hints.push_back((pad ? padIcon(k.padDownName) + " / " + padIcon(k.padUpName) : keyIcon(k.downName) + " / " + keyIcon(k.upName)) +
+                                    tr(": Volume ") + std::to_string(level * 10) + "%");
+                }
             }
             const float fade = g_num[kFadeTime];
             drawWheel(slots, sel, fade > 0 ? (std::min)((GetTickCount64() - opened) / fade, 1.0f) : 1.0f, pageNow != kRadioPage, padPrompts(combo.held), hints);
@@ -3142,6 +3253,7 @@ void scriptMain() {
                 g_capture = false;
                 g_scroll = false;
                 g_podKeys = false;
+                g_volKeys = false;
                 g_editing = false;
                 if (carried) {  // the wheel closed before the button was let go
                     if (moved) {

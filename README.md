@@ -26,6 +26,7 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - **Screen filter** like the game's Focus mode, and optional slow motion.
 - **Works with [GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station)**: its Custom station is on the ring, with its song and artist in vehicles. For its logo, [add a picture](#logos-and-the-games-font) named `custom.png` to `my-logos`.
 - **Works with [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio)**: its Spotify station is on the ring with its own icon, the song, the artists and a seek bar. While it plays, hold D-pad Left and press B for the next song or X for the previous one, as in that mod; to turn the radio off then, pick Radio Off at the bottom of the wheel. With `album_art = true` in its `vi_radio.toml`, the wheel shows the cover of the song instead of the icon, and the ring takes its color. With Color Logos off the covers are two-tone as well, black on white or white on black. Use it or GTA6 Custom Radio, not both: they add the same station.
+- **Works with [RadioVolume](https://github.com/LoronsoDev/gta6-vise-mods)** by LoronsoDev: change the radio volume while the wheel is open, with the keys and buttons set in that mod (Up and Down, or Y and B on a controller). Adding a favorite then moves to LB and Radio Off to RB, and the wheel lists the buttons as they are. See [RadioVolume](#radiovolume).
 - **Your own look.** A background behind the wheel, a round or square wheel, spacing and logo size, a size for each line of text, seek bar shapes, and any part in the selected station's own color.
 - **The game's own menu sounds** and the blur of its radio menu, if you like.
 - **Presets** to switch between: round or square logos, in color or two-tone, and two after GTA V's wheel. Save your own too.
@@ -137,6 +138,14 @@ The controller works with Kerosene's own ViceHook too: see [Controller](#control
 
 **Other layers.** The wheel goes in the same `mods` folder as ViceHook, wherever your layer keeps it ([Compatibility](#compatibility) has the folder for the builds tested, and Kerosene's [install guide](https://kerosene.gg/docs/) lists the folder for each). `RadioWheel.log` says which program it runs in, and how the mouse is kept from turning the camera: vodka has a window of its own for that, and on other layers the wheel uses the window the game's raw mouse input goes to. If the camera still turns while the wheel is open, or anything else is off, please open an issue with the log.
 
+#### RadioVolume
+
+With [RadioVolume](https://github.com/LoronsoDev/gta6-vise-mods) installed, the wheel uses that mod's keys and buttons to change the game's Media volume, in steps of 10 %. This also works on builds where the mod can't find the game by itself.
+
+- The buttons come from `plugins\RadioVolume\RadioVolume.ini`; changes there count within a few seconds.
+- With the mod's default Y and B, the wheel's Favorite moves to LB and Radio Off to RB while the mod is installed. Set `PadUp=RB` and `PadDown=LB` there to keep the wheel's own buttons as they were. That is also the way to have the volume on a controller while GTA VI Spotify Radio plays, as B is its next song.
+- On the On Demand page those buttons belong to the episodes, so the volume there is on the keyboard only.
+
 ### Controller
 
 Hold **D-pad Left** and the wheel opens in place of the game's own radio menu; the right stick points at a station. For the game's menu, hold **LB** first, then D-pad Left. Both buttons can be changed (`PadComboPress`, `PadComboHold`).
@@ -147,7 +156,7 @@ On game build 1.0.2.1 the wheel keeps D-pad Left and the right stick from the ga
 git am path/to/vicehook-block-game-pad.patch
 ```
 
-A DualShock 4 on Bluetooth is read by the wheel itself: ViceHook 0.15 can't read one (its reports are longer than ViceHook reads).
+Any controller that works in the game works on the wheel, on a cable, Bluetooth or a dongle: the wheel reads the game's own controller state. PlayStation controllers are also read directly.
 
 ### Logos and the game's font
 
@@ -378,7 +387,7 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [ ] Finish testing the controller combo and the On Demand buttons in game
 - [x] Previous episode on the controller
 - [x] Choose your own controller combo and On Demand keys
-- [ ] Radio volume on the wheel
+- [x] Radio volume on the wheel, with [RadioVolume](https://github.com/LoronsoDev/gta6-vise-mods)
 - [x] Icons for the controls on the wheel (left mouse button for favorites, scroll wheel for Radio and On Demand)
 - [x] Radio on or off on the controller
 - [x] PlayStation button icons
@@ -441,6 +450,7 @@ How station switching works is explained at the top of [plugin.cpp](src/plugin.c
 - The native function names in the SDK: Creative Commons Attribution 4.0 ([license](SDK/LICENSE-nativedb))
 - [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12): the in-game settings menu
 - [Kerosene](https://github.com/ACDevkit/Kerosene) by ACDevkit and contributors: its addon header, `SDK/inc/kerosene_addon.h` (MIT, [license](SDK/LICENSE-kerosene)); the addon API is by NaVAWU
+- [RadioVolume](https://github.com/LoronsoDev/gta6-vise-mods) by LoronsoDev and [Radio Volume Control](https://github.com/SpurgtFuglen/Radio-Volume-Control) by SpurgtFuglen: where the game keeps its Media volume
 - [vodka](https://github.com/skuza-oss/vodka): the compatibility layer
 - Written with the help of [Claude Code](https://claude.com/claude-code)
 
