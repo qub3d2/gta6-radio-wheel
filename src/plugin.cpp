@@ -412,8 +412,20 @@ const Site kLocking = {0x4BFA6D0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x7
 const Site kFreeLock = {0x4D9DAB0, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00,
                                     0xFF, 0xFF, 0xFF, 0xFF, 0x44, 0x8D, 0x48, 0xFF, 0x48, 0x89, 0xC2, 0x4D, 0x09, 0xC1}};
 
+// The radio to change (audio global, 1): the one heard, and if the player's vehicle has none yet, one made for it. A
+// vehicle nothing has turned a radio on in has none, though DOES_PLAYER_VEH_HAVE_RADIO says yes. The game's radio menu and
+// natives all go through this one, under the audio lock; 0x4FD4560 above only looks. kPickRadio is the part behind it,
+// whose last bytes jump to the maker.
+const Site kRadioToChange = {0x643DB0, {0x56, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x89, 0xD3, 0x8B, 0x89, 0xA0, 0x0F, 0x00,
+                                        0x00, 0x48, 0x8B, 0x96, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0x33, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0,
+                                        0x74, 0x09, 0x80, 0xB8, 0xD7, 0x03, 0x00, 0x00, 0x00, 0x75, 0x1B, 0x48, 0x8B, 0x8E, 0x90, 0x0F,
+                                        0x00, 0x00, 0x8A, 0x96, 0xFF, 0x0F, 0x00, 0x00}};
+const Site kPickRadio = {0x643E10, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xC9, 0x75, 0x07, 0x31, 0xC0, 0x48, 0x83, 0xC4, 0x28, 0xC3,
+                                    0xF6, 0xC2, 0x01, 0x74, 0xF4, 0x45, 0x84, 0xC0, 0x75, 0x34}};
+
 unsigned char* g_base;
 bool g_sitesOk;
+bool g_canMake;  // the two sites above are this build's
 
 bool siteOk(const Site& s) {
     unsigned char* p = g_base + s.rva;
@@ -429,6 +441,8 @@ bool checkSites() {
             return false;
         }
     }
+    g_canMake = siteOk(kRadioToChange) && siteOk(kPickRadio) && siteOk(kLocking) && siteOk(kFreeLock);
+    if (!g_canMake) logf("the code that makes a vehicle's radio isn't build 1.0.2.1's: a vehicle without one waits for the game");
     return true;
 }
 
@@ -539,6 +553,18 @@ bool addRequest(const Radio& r, int onOff) {  // onOff 0: the station of `r`
     return true;
 }
 
+// Has the game make the radio of the player's vehicle, if it has none. False: it wouldn't (a passenger, say), or can't here.
+bool makeRadio() {
+    unsigned char* g = audioGlobal();
+    if (!g || !g_canMake || g_selfNoRadio || !inRadioVehicle()) return false;
+    using LockFn = void(__fastcall*)(void*);
+    void* const lock = g_base + kAudioLock;
+    reinterpret_cast<LockFn>(g_base + kTakeLock)(lock);
+    const bool made = reinterpret_cast<unsigned char*(__fastcall*)(unsigned char*, int)>(g_base + kRadioToChange.rva)(g, 1) != nullptr;
+    reinterpret_cast<LockFn>(g_base + kFreeLock.rva)(lock);
+    return made;
+}
+
 bool radioOn(const Radio& r) { return r.emitter[0x3D7] != 0; }
 
 // The headphones' radio as the wheel turned it off: its on/off request then. While the request is still that one the
@@ -572,6 +598,8 @@ int heardStation() {
         const int pod = podStation();  // past the stations the native knows
         Radio p;
         if (pod >= 0 && findRadio(pod, p) && *reinterpret_cast<unsigned char**>(r.emitter + 0x1C0) == p.station) return pod;
+    } else if (g_sitesOk) {
+        return kOff;  // no radio there (yet): the native could still name a station
     }
     return stationIndex();
 }
@@ -596,7 +624,7 @@ struct Asked {
 };
 
 // A pick made while the vehicle's radio isn't there: the game may have no emitter for the vehicle for some seconds (the
-// lookup at rva 0x4FD4560 then finds none). It is kept and asked for once the radio has been there for half a second, so
+// lookup at rva 0x4FD4560 then finds none) and refuse to make one. It is kept and asked for once the radio has been there for half a second, so
 // that the game's own start of the radio comes first. Dropped with another pick, another vehicle or on foot.
 struct {
     int target;
@@ -620,7 +648,14 @@ bool ask(int target, Asked& a) {
         return false;
     }
     Radio r;
-    if (!findRadio(target, r)) {
+    bool found = findRadio(target, r), fresh = false;
+    if (!found && !r.emitter) {
+        if (target == kOff && inRadioVehicle()) return true;  // no radio: as off as it gets
+        fresh = makeRadio();
+        found = findRadio(target, r);
+        logf("tune to %d: the vehicle had no radio yet, %s", target, !fresh ? "and the game made none" : found ? "made one" : "made one, not found yet");
+    }
+    if (!found) {
         const Ped me = PLAYER::PLAYER_PED_ID();
         const bool wait = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != FALSE;
         logf("tune to %d: the radio or that station wasn't found (own radio %p, radio heard %p, station %p), %s", target,
@@ -632,11 +667,12 @@ bool ask(int target, Asked& a) {
     }
     Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
     Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
-    const bool needStation = target != kOff && !st.rec, needOnOff = !on.rec;
+    // a radio just made may hold requests of its own, below the player's: the wheel adds its own, as the game's menu does
+    const bool needStation = target != kOff && (!st.rec || fresh), needOnOff = !on.rec || fresh;
     if (needStation || needOnOff) {
         a.from = heardStation();
         const bool ok = (!needOnOff || addRequest(r, target == kOff ? 2 : 1)) && (!needStation || addRequest(r, 0));
-        logf("tune to %d: %s%s%s list was empty, %s", target, needStation ? "the station" : "", needStation && needOnOff ? " and " : "",
+        if (!fresh || !ok) logf("tune to %d: %s%s%s list was empty, %s", target, needStation ? "the station" : "", needStation && needOnOff ? " and " : "",
              needOnOff ? "the on/off" : "", ok ? "request added" : "and this game copy's code to add to it isn't the one the wheel knows");
         if (!ok) {
             showNotification(tr("Radio Wheel: the station didn't change (see RadioWheel.log)"));
@@ -753,9 +789,14 @@ void laterTick() {
         return;
     }
     const ULONGLONG now = GetTickCount64();
-    Radio r;
+    Radio r{};
     if (!inRadioVehicle() || !findRadio(target, r)) {
         g_later.readyAt = 0;
+        static ULONGLONG tried = 0;
+        if (!r.emitter && now - tried >= 1000) {
+            tried = now;
+            if (makeRadio()) logf("tune to %d: the vehicle's radio is made", target);
+        }
         if (now < g_later.until) return;
         logf("tune to %d: still no radio after 30 seconds, dropped", target);
         g_later = {};
@@ -2659,6 +2700,43 @@ void selfTest() {
                 }
                 check(heardStation() == other, ("  the radio is there: switched to " + std::to_string(other)).c_str());
                 tuneTo(target);
+                // cars new to the player: does one come without a radio, and does a pick bring it on?
+                int bare = 0;
+                for (int n = 0; n < 3; ++n) {
+                    const Ped me = PLAYER::PLAYER_PED_ID();
+                    Vector3 by = ENTITY::GET_ENTITY_COORDS(me, TRUE);
+                    by.x += 6.0f;
+                    Vehicle v{};
+                    if (!spawnVehicle(0xc5dfeb180225a12aull, by, 0.0f, &v)) {
+                        logf("selftest: no new car");
+                        break;
+                    }
+                    PED::SET_PED_INTO_VEHICLE(me, v, -1);
+                    if (n == 2) VEHICLE::SET_VEHICLE_ENGINE_ON(v, TRUE, TRUE, FALSE);
+                    const ULONGLONG in = GetTickCount64();
+                    bool none = false;
+                    Radio c;
+                    for (int i = 0; i < 300 && !none; ++i) {
+                        WAIT(0);
+                        const unsigned char* a = audioGlobal();
+                        none = inRadioVehicle() && a && *reinterpret_cast<void* const*>(a + 0xF90) && !findRadio(0, c) && !c.emitter;
+                    }
+                    if (!none) {
+                        logf("selftest: new car %d has a radio from the start", n);
+                        continue;
+                    }
+                    ++bare;
+                    if (n) WAIT(3000);
+                    logf("selftest: new car %d without a radio after %llu ms, still so now: %s", n, GetTickCount64() - in, findRadio(0, c) ? "no" : "yes");
+                    check(heardStation() == kOff || findRadio(0, c), "  no radio reads as off");
+                    tuneTo(other);
+                    check(heardStation() == other, ("  picked " + std::to_string(other) + " in it").c_str());
+                    WAIT(2000);
+                    check(heardStation() == other, "  and it stays");
+                    tuneTo(target);
+                    check(heardStation() == target, "  and on to the next");
+                }
+                logf("selftest: %d of the new cars had no radio", bare);
             }
         }
         g_selfOpen = true;
