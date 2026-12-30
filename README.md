@@ -130,6 +130,14 @@ Not tested: Larp-AMD, Gimzzy, Original CNF, ReVIctory, Darner, MiniXS. If you ru
 
 `RadioWheel.ini` and the `RadioWheel` folder are written the first time it runs. To uninstall, delete these files, `RadioWheel.ini`, `RadioWheel.log` and the `RadioWheel` folder.
 
+### PS5 (beta)
+
+> **Untested on other consoles.** The PS5 patch has only been tested on one PS5. It may not work on yours, and it could crash the game, so save first. Please [report any bugs you find](../../issues), with your firmware, your patch manager, the other patches you had on and what you saw. Tell us if it works, too.
+
+For a jailbroken PS5 with a patch manager that reads XML patch lists, and GTA VI PPSA38500 version **01.002.001** only. Download the PS5 zip from [Releases](../../releases). If you already have a `PPSA38500.xml`, don't replace it, or you lose your other patches: paste the wheel's part into it, as the zip's `README.txt` explains. Then switch on **Radio Wheel** in the patch manager and restart the game. Leave the patches "No clothing" and "Mandy replaces Lucia" off, as they use the same space in the game.
+
+Hold D-pad Left in a car, point with the right stick and let go. Clicking the right stick meanwhile goes on to the game's On Demand page, the vehicle controls and back to the wheel. The wheel needs up to a minute after loading in; until then D-pad Left opens the game's own menu. None of the settings below are in the PS5 version.
+
 ### Other layers and Kerosene
 
 **Kerosene.** With [Kerosene](https://github.com/ACDevkit/Kerosene) 0.10.0 or later installed, copy `RadioWheel.asi` next to `Kerosene.asi`, as for any ViceHook plugin. The wheel then shows up as one of Kerosene's addons: **Addons > Radio Wheel** has every setting, the saved looks, and favorites and hidden stations. **Show the Wheel** on that page keeps the wheel on screen while you change things. While Kerosene's menu is open, the wheel's key is left to the menu, so typing in its search doesn't open the wheel.
@@ -409,7 +417,8 @@ Look in `RadioWheel.log`, next to the plugin, first.
 - [x] Support other game builds
 - [x] Test on other compatibility layers
 - [ ] Standalone version that doesn't need ViceHook
-- [ ] PS5/Xbox version
+- [ ] PS5 version: a [beta patch](#ps5-beta) is out, only tested on one console
+- [ ] Xbox version
 - [x] Remove the old `Trace` diagnostics from the plugin
 - [ ] Put the test program, which runs the plugin against a simulated game, in the repository
 
