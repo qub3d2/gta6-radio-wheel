@@ -41,6 +41,7 @@
 #include "gamelogos.h"
 #include "spotify.h"
 #include "natives.h"
+#include "vehicle.h"
 
 #include <tlhelp32.h>
 
@@ -958,6 +959,7 @@ struct Slot {
     std::string file{};  // the logo's name, for the station's own colour
     uint32_t id = 0;     // a station's name hash
     bool favorite = false;
+    int car = -1;  // the Vehicle page: one of vehicle::Item
 };
 
 float g_num[kNumbers];  // percentages as 0..1, FadeTime in milliseconds, SkipLength in seconds
@@ -1693,7 +1695,7 @@ uint32_t stationRgb(const Slot& s);
 uint32_t ringRgb(const Slot& s) { return g_ringLogo ? stationRgb(s) : g_ringRgb; }
 // A station's own colour: the one [RingColors] gives it, or the main colour of its logo.
 uint32_t stationRgb(const Slot& s) {
-    if (s.station == kOff) return 0xFFFFFF;
+    if (s.station == kOff || s.car >= 0) return 0xFFFFFF;
     const auto k = g_ringKnown.find(s.file);
     if (k != g_ringKnown.end()) return k->second;
     uint32_t rgb = 0x2B70C2;
@@ -1741,6 +1743,9 @@ void warmLogos() {
     for (int i = 0; i < count; ++i) ids.push_back(logoFile(stationFile(i), false));
     if (g_on[kOnDemand])
         for (int i = 0; i < kShows; ++i) ids.push_back(logoFile(showFile(i)));
+    if (const Vehicle v = g_on[kCarPageOn] ? vehicle::mine() : Vehicle{}; v.valid())
+        for (int i = vehicle::kEngine; i < vehicle::kItems; ++i)
+            if (vehicle::has(v, i)) ids.push_back(logoFile(vehicle::state(v, i).file));
     ids.erase(std::remove_if(ids.begin(), ids.end(), [](int id) { return id < 0; }), ids.end());
     if (!ids.empty()) preload(ids.data(), static_cast<int>(ids.size()));
 }
@@ -2116,7 +2121,7 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
             image(tex, h);
         } else {
             if (g_texBadge >= 0) image(g_texBadge, h);
-            const bool show = slots[i].show >= 0;
+            const bool show = slots[i].show >= 0 || slots[i].car >= 0;
             wheelText(slots[i].station == kOff ? "OFF" : show ? slots[i].label : std::to_string(slots[i].station + 1), x, y,
                       h * (show ? 0.2f : 0.36f), h, opacity);
         }
@@ -2157,6 +2162,21 @@ void drawWheel(const std::vector<Slot>& slots, int sel, float shown, bool large,
         return controls(all);
     }
     controls(hints);
+    if (s.car >= 0) {  // what it is, and how it is now
+        std::vector<MidLine> lines{{g_on[kStationCaps] ? upper(s.label.c_str()) : s.label, g_num[kTitleSize]}};
+        const Vehicle now = vehicle::mine();
+        if (s.car != vehicle::kClose && now.valid()) {
+            const char* word = tr(vehicle::state(now, s.car).word);
+            lines.push_back({g_on[kArtistCaps] ? upper(word) : word, g_num[kArtistSize]});
+        }
+        const float step = 0.037f * g_num[kTextSize] * g_num[kTextSpacing], room = 2 * (reach - selH / 2) - 0.03f;
+        float y = cy - midHeight(lines, step) / 2;
+        for (auto& l : lines) {
+            wheelText(l.text, cx, y + step * l.size / 2, 0.032f * g_num[kTextSize] * l.size, room, shown * g_num[kTextOpacity]);
+            y += step * l.size;
+        }
+        return;
+    }
     const Song none;
     const Song& song = s.station == kOff ? none : songOn(s.station);
     std::vector<MidLine> lines;
@@ -2553,6 +2573,8 @@ std::atomic<bool> g_selfOpen{false};  // the wheel is shown by the test: closing
 // Screenshot staging, also only with selftest.txt there: RadioWheel\scene.txt is run once and removed. Lines:
 //   goto <x> <y>      to the road nearest that spot, vehicle and all
 //   car <model key>   a new vehicle here, the player at its wheel (the one before is deleted if this made it)
+//   calm              never wanted, and everyone leaves the player alone
+//   switch <n> [<s>]  switches one of vehicle::Item (0: none) and logs how all of them are, 3 or s seconds later
 //   model <hash>      SET_PLAYER_MODEL
 //   time <h> <m>      the clock
 //   turn <degrees>    turns the vehicle on the spot
@@ -2643,6 +2665,21 @@ void selfScene() {
                 ENTITY::FREEZE_ENTITY_POSITION(old, FALSE);
             }
             logf("scene: car %llx: %s, radio %s", key, ok ? "made" : "refused", inRadioVehicle() ? "yes" : "no");
+        } else if (strncmp(line, "calm", 4) == 0) {
+            const Ped player = PLAYER::PLAYER_PED_ID();
+            PLAYER::SET_MAX_WANTED_LEVEL(0);
+            PLAYER::CLEAR_PLAYER_WANTED_LEVEL(player);
+            PLAYER::SET_POLICE_IGNORE_PLAYER(player, TRUE);
+            PLAYER::SET_EVERYONE_IGNORE_PLAYER(player, TRUE);
+            logf("scene: calm");
+        } else if (sscanf(line, "switch %d %f", &h, &y) >= 1) {
+            const Vehicle v = vehicle::mine();
+            if (h > vehicle::kClose && h < vehicle::kItems && v.valid()) vehicle::turn(v, h);
+            for (const ULONGLONG from = GetTickCount64(); GetTickCount64() - from < (y > 0 ? y * 1000 : 3000); WAIT(0)) vehicle::tick();  // doors and the roof take their time
+            std::string now;
+            for (int i = vehicle::kEngine; i < vehicle::kItems && v.valid(); ++i)
+                now += std::string(i == h ? " >" : " ") + vehicle::kName[i] + "=" + (vehicle::has(v, i) ? vehicle::state(v, i).word : "none");
+            logf("scene: switch %d:%s", h, v.valid() ? now.c_str() : " no vehicle");
         } else if (sscanf(line, "model %llx", &key) == 1) {
             PLAYER::SET_PLAYER_MODEL(0, static_cast<Hash>(key), FALSE);
             WAIT(2000);
@@ -2919,10 +2956,13 @@ void scriptMain() {
     int sel = 0, current = kOff;
     float px = 0, py = 0;
     PadCombo combo;
-    enum { kFavoritesPage, kRadioPage, kPodPage };  // in the order of the mouse wheel
+    enum { kFavoritesPage, kRadioPage, kPodPage, kCarPage, kPages };  // in the order of the mouse wheel
     constexpr ULONGLONG kSettleMs = 250;  // after opening, before the mouse or stick can choose
     int pageNow = kRadioPage;
     bool pods = false;             // pageNow is kPodPage
+    bool cars = false;             // pageNow is kCarPage
+    bool carUsed = false;          // something was switched there: letting go of the wheel switches nothing more
+    bool stickRest = false;        // the stick has been let go since that page came up: until then it doesn't choose
     uint32_t carried = 0;          // the station being moved to another place, by its hash
     bool moved = false;            // it has been
     uint32_t dropped = 0;          // just put down and still pointed at: letting go of the wheel doesn't tune to it
@@ -2933,12 +2973,27 @@ void scriptMain() {
     int touched = -1;              // the episode whose play or pause button was pressed since the wheel opened
     ULONGLONG skipAt[2] = {0, 0};  // when a held skip button skips again
 
+    const auto carsOn = [] { return g_on[kCarPageOn] && vehicle::mine().valid(); };
     // Fills the ring and picks what is playing. False: nothing to show on that page.
     auto page = [&](int which) {
         const bool podPage = which == kPodPage;
         std::vector<Slot> next{{kOff, offLabel()}};
         size_t pick = 0;
-        if (podPage) {
+        if (which == kCarPage) {
+            const Vehicle v = g_on[kCarPageOn] ? vehicle::mine() : Vehicle{};
+            if (!v.valid()) return false;
+            next[0].label = tr(vehicle::kName[vehicle::kClose]);
+            next[0].car = vehicle::kClose;
+            for (int i = vehicle::kEngine; i < vehicle::kItems; ++i) {
+                if (!vehicle::has(v, i)) continue;
+                Slot s{-1, tr(vehicle::kName[i])};
+                s.car = i;
+                s.file = vehicle::state(v, i).file;
+                s.logo = logoFile(s.file);
+                next.push_back(s);
+            }
+            if (next.size() < 2) return false;
+        } else if (podPage) {
             if (!g_on[kOnDemand] || !podsOk()) return false;
             const PodNow p = podNow();
             for (int i = 0; i < kShows; ++i) {
@@ -2986,7 +3041,10 @@ void scriptMain() {
         pageNow = which;
         pods = podPage;
         g_podKeys = podPage;
-        g_editing = !podPage && g_on[kEdit];
+        cars = which == kCarPage;
+        carUsed = stickRest = false;
+        g_editing = cars || (!podPage && g_on[kEdit]);  // the mouse buttons are the page's
+        g_clicks[0] = g_clicks[1] = 0;
         carried = dropped = 0;
         // Space held since before: vodka thinks it held until its window hears of a release (blockGameKey does the rest)
         if (podPage && gameInFront()) PostMessageW(GetForegroundWindow(), WM_KEYUP, VK_SPACE, static_cast<LPARAM>(0xC0390001));
@@ -3006,14 +3064,15 @@ void scriptMain() {
         if (open && !pods)
             for (Slot& slot : slots)
                 if (slot.file == kSpotifyFile) slot.logo = logoFile(slot.file);  // the next song's cover
-        if (stationsChanged() && open && !pods && !page(pageNow)) page(kRadioPage);
+        if (stationsChanged() && open && !pods && !cars && !page(pageNow)) page(kRadioPage);
         selfTest();
         // Not over the game's own menus: on foot with headphones the wheel's button is also theirs
         static const bool screens = g_sitesOk && memcmp(g_base + 0x1D6990, "\x88\x51\x41\x8B\x41\x1C", 6) == 0;
         const char* const gameScreen = screens ? menus::screen(g_base) : nullptr;
         // there, and in Kerosene's menu, the button is theirs altogether: nothing of it is kept from the game
         combo.away = gameScreen || g_keroMenu.load();
-        combo.tick(open, pods);
+        combo.tick(open, pods || cars);
+        vehicle::tick();
         controlprobe::tick(combo.pad.buttons);
         if (!open) radiovolume::look();
         if (g_on[kOnDemand]) podTick();
@@ -3046,7 +3105,7 @@ void scriptMain() {
         // On works with the engine off too: the game turns the radio off there with a request the wheel overrides.
         static bool power = false, spent = false;
         if (spent && !want) spent = false;
-        if (open && !pods && !carried && (g_power.exchange(0) > 0 || (combo.held && (combo.pressed & combo.power)))) power = spent = true;
+        if (open && !pods && !cars && !carried && (g_power.exchange(0) > 0 || (combo.held && (combo.pressed & combo.power)))) power = spent = true;
         if (!open) g_power = 0;
         if (spent) want = false;
         if (!open && want) {
@@ -3085,17 +3144,20 @@ void scriptMain() {
         if (open) {
             blockGameKey(g_key);
             const int turn = g_scrolled.exchange(0);
-            g_scroll = (g_on[kOnDemand] && podsOk()) || anyFavorite() || pageNow != kRadioPage;
-            g_editing = !pods && g_on[kEdit];
+            g_scroll = (g_on[kOnDemand] && podsOk()) || anyFavorite() || pageNow != kRadioPage || carsOn();
+            g_editing = cars || (!pods && g_on[kEdit]);
             if (carried) {
                 // stays on this page
-            } else if (turn > 0 && !pods) {
-                page(pageNow + 1);
-            } else if (turn < 0 && pageNow > kFavoritesPage) {
-                page(pageNow - 1);
-            } else if (combo.pressed & g_pad.page) {  // Radio, On Demand, Favorites, round and round
-                for (int k = 1; k < 3; ++k)
-                    if (page((pageNow + k) % 3)) break;
+            } else if (turn) {  // past pages that aren't there
+                for (int p = pageNow + (turn > 0 ? 1 : -1); p >= 0 && p < kPages; p += turn > 0 ? 1 : -1)
+                    if (page(p)) break;
+            } else if (combo.pressed & g_pad.page) {  // Radio, On Demand, Vehicle, Favorites, round and round
+                for (int k = 1; k < kPages; ++k)
+                    if (page((pageNow + k) % kPages)) break;
+            }
+            if (cars) {
+                const Vehicle v = vehicle::mine();
+                if (!v.valid() && !page(kRadioPage)) want = false;  // got out, or was thrown out
             }
             // The mouse or stick still turning the camera as the wheel opens doesn't choose: what plays stays picked.
             const bool settling = GetTickCount64() - opened < kSettleMs;
@@ -3104,7 +3166,9 @@ void scriptMain() {
             px += dx * g_mouseScale;
             py += dy * g_mouseScale;
             float sx = combo.pad.thumbRX / 32767.0f, sy = -combo.pad.thumbRY / 32767.0f;
-            if (!settling && sx * sx + sy * sy > 0.35f * 0.35f) {
+            const bool pushed = sx * sx + sy * sy > 0.35f * 0.35f;
+            if (!pushed) stickRest = true;
+            if (!settling && pushed && (stickRest || !cars)) {
                 px = sx * 100;
                 py = sy * 100;
             }
@@ -3118,7 +3182,19 @@ void scriptMain() {
                 aimed = true;
                 sel = wheelPick(g_shape, static_cast<int>(slots.size()), px, py);  // 0 at the bottom, clockwise
             }
-            if (!pods) {
+            if (cars) {
+                const Vehicle v = vehicle::mine();
+                const bool press = g_clicks[0].exchange(0) > 0 || (combo.pressed & g_pad.ahead);
+                g_clicks[1] = 0;
+                if (press && !previewed && slots[sel].car > vehicle::kClose) {
+                    vehicle::turn(v, slots[sel].car);
+                    carUsed = true;
+                    if (g_on[kSounds]) menusound::play(menusound::kPower, menusound::kRadioSet);
+                }
+                for (Slot& s : slots)
+                    if (s.car > vehicle::kClose) s.file = vehicle::state(v, s.car).file, s.logo = logoFile(s.file);
+            }
+            if (!pods && !cars) {
                 const bool star = g_clicks[0].exchange(0) > 0 || (combo.pressed & combo.star);
                 const bool pick = g_clicks[1].exchange(0) > 0 || (combo.pressed & combo.move);
                 const bool hold = g_button[1].load() || (combo.held && (combo.pad.buttons & combo.move));
@@ -3200,11 +3276,15 @@ void scriptMain() {
                     podSkip(ep, b ? -g_num[kSkip] : g_num[kSkip]);
                 }
             }
-            volumeTick(combo, pods, keroMenu);
+            volumeTick(combo, pods || cars, keroMenu);
             slowDown(true);
             std::vector<std::string> hints;
             if (g_on[kHints]) {
                 const bool pad = padPrompts(combo.held), favs = anyFavorite(), podsOn = g_on[kOnDemand] && podsOk();
+                if (cars && slots[sel].car > vehicle::kClose) {
+                    const std::string use = pad ? padIcon(g_pad.name[6]) : mouseIcon('L');
+                    if (!use.empty()) hints.push_back(use + tr(": Switch"));
+                }
                 if (!pods && g_on[kEdit] && slots[sel].id) {
                     const auto free = [&](WORD button) { return !combo.spotify || !(button & 0x6000); };
                     const std::string star = !pad ? mouseIcon('L') : free(combo.star) ? padIcon(combo.starName) : "";
@@ -3214,27 +3294,29 @@ void scriptMain() {
                     if (!move.empty()) l += (l.empty() ? "" : "     ") + (carried ? tr("Let Go of ") + move + tr(": Drop") : tr("Hold ") + move + tr(": Move"));
                     if (!l.empty()) hints.push_back(l);
                 }
-                if (pad && combo.spotify && !pods) hints.push_back(padIcon("B") + ": " + tr("Next Song") + "     " + padIcon("X") + ": " + tr("Previous Song"));
+                if (pad && combo.spotify && !pods && !cars) hints.push_back(padIcon("B") + ": " + tr("Next Song") + "     " + padIcon("X") + ": " + tr("Previous Song"));
                 if (slots[sel].station >= 0 && isCustom(slots[sel].station) && !isSpotify(slots[sel].station))
                     for (const std::string& l : customKeys(pad)) hints.push_back("Custom: " + l);
-                static const char* const names[] = {"Favorites", "All Stations", "On Demand"};
+                static const char* const names[] = {"Favorites", "All Stations", "On Demand", "Vehicle"};
+                const bool there[] = {favs, true, podsOn, carsOn()};
                 std::string l;
                 if (pad) {
-                    for (int k = 1; k < 3 && !carried; ++k) {
-                        const int p = (pageNow + k) % 3;
-                        if ((p == kFavoritesPage && !favs) || (p == kPodPage && !podsOn)) continue;
+                    for (int k = 1; k < kPages && !carried; ++k) {
+                        const int p = (pageNow + k) % kPages;
+                        if (!there[p]) continue;
                         l = padIcon(g_pad.name[7]) + ": " + tr(names[p]);
                         break;
                     }
                 } else if (!carried) {
-                    if (pageNow == kRadioPage && favs) l = mouseIcon('U') + ": " + tr("Favorites");
-                    if (pageNow == kPodPage) l = mouseIcon('U') + ": " + tr("All Stations");
-                    if (pageNow == kFavoritesPage) l = mouseIcon('D') + ": " + tr("All Stations");
-                    if (pageNow == kRadioPage && podsOn) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": " + tr("On Demand");
+                    int up = pageNow - 1, down = pageNow + 1;
+                    while (up >= 0 && !there[up]) --up;
+                    while (down < kPages && !there[down]) ++down;
+                    if (up >= 0) l = mouseIcon('U') + ": " + tr(names[up]);
+                    if (down < kPages) l += (l.empty() ? "" : "     ") + mouseIcon('D') + ": " + tr(names[down]);
                 }
                 if (!l.empty()) hints.push_back(l);
                 const std::string onOff = !pad ? mouseIcon('M') : combo.spotify && (combo.power & 0x6000) ? "" : padIcon(combo.powerName);
-                if (!pods && !carried && !onOff.empty()) hints.push_back(onOff + tr(current == kOff ? ": Radio On" : ": Radio Off"));
+                if (!pods && !cars && !carried && !onOff.empty()) hints.push_back(onOff + tr(current == kOff ? ": Radio On" : ": Radio Off"));
                 if (const int level = radiovolume::level(); level >= 0 && (pad ? combo.volume != 0 : g_volKeys.load())) {
                     const radiovolume::Keys& k = radiovolume::g_keys;
                     hints.push_back((pad ? padIcon(k.padDownName) + " / " + padIcon(k.padUpName) : keyIcon(k.downName) + " / " + keyIcon(k.upName)) +
@@ -3279,6 +3361,12 @@ void scriptMain() {
                         if (last < 0 || last >= count) last = 0;
                         tune(last);
                     }
+                } else if (cars) {
+                    // let go on one that wasn't clicked: that switches it, as it picks a station
+                    if (!want && !previewed && !carUsed && slots[sel].car > vehicle::kClose) {
+                        vehicle::turn(vehicle::mine(), slots[sel].car);
+                        if (g_on[kSounds]) menusound::play(menusound::kPower, menusound::kRadioSet);
+                    }
                 } else if (previewed) {
                     // shown for its looks only: the station stays
                 } else if (g_on[kQuickTap] && !want && !aimed && !edited && touched < 0 && GetTickCount64() - opened < 250) {
@@ -3296,7 +3384,7 @@ void scriptMain() {
                 } else if (!want && slots[sel].station != current && !(dropped && slots[sel].id == dropped)) {
                     tune(slots[sel].station);
                 }
-                pods = false;
+                pods = cars = false;
             }
         }
         if (!open) laterTick();

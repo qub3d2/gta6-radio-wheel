@@ -17,11 +17,14 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 
 **Tried it on your build?** Say whether it works with the **Did it work?** button on [PortWatch](https://portwatch-vi.xyz/mods/#radio-wheel), also when it does. That shows everyone which builds it runs on. More under [Compatibility](#compatibility).
 
+**Found a bug?** Please [report it](../../issues) as soon as you find it. Say which build and version you use, what you did and what you saw, and add `RadioWheel.log` from your `mods` folder on PC.
+
 ## Features
 
 - **Every unlocked station on one ring**, plus radio off. Stations you unlock later, such as Thrillbilly Mud Club Radio, appear by themselves.
 - **Station, song title and artist** in the middle, for any station you point at, not only the one playing.
 - **On Demand page** for podcasts and the album The Sniper of La Perle: episodes, play and pause, skipping, and a seek bar. Only episodes the game has released to you are shown. It remembers where you stopped, also after you close the game, and marks the ones you've finished.
+- **Vehicle page**, with the game's own icons: engine, headlights (automatic, on, high beams, off), interior light, hazard lights, windows, convertible roof, hood and trunk. It lists what your vehicle has; as a passenger, the windows and the interior light.
 - **Song progress.** A seek bar under the song for game stations, Custom and Spotify, with the time into the song and its length. On stations that play one long mix (Worldwide FM, The Vault Radio) the bar is for the song in the mix.
 - **Favorites and your own order.** Star stations to get a page of just those, drag stations around the ring, and hide the ones you never play.
 - **Quick tap** of the wheel key to go back to the last station.
@@ -84,7 +87,8 @@ The Thrillbilly screenshot was taken during development, so small details differ
 | Choose | Move the mouse | Right stick |
 | Switch to it | Let go of Z | Let go |
 | Back to the last station | Tap Z | Tap D-pad Left |
-| Favorites / Radio / On Demand | Mouse wheel | Click the right stick |
+| Favorites / Radio / On Demand / Vehicle | Mouse wheel | Click the right stick |
+| On the Vehicle page: switch it | Let go of Z on it, or click the left mouse button to stay on the page | Let go, or A to stay on the page |
 | Add or remove a favorite | Left mouse button | Y |
 | Move a station | Hold the right mouse button and move | Hold X and move the stick |
 | Radio on or off, also with the engine off | Middle mouse button | B |
@@ -314,7 +318,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `PadCombo` | `yes` | `yes`, `no` | Open the wheel on a controller |
 | `PadComboHold` | `LB` | A controller button (below) | Held first, this button leaves the next one to the game: its own radio menu comes up |
 | `PadComboPress` | `Left` | A controller button | The button that opens the wheel while held. In Menyoo: **Wheel > Controller Button** |
-| `PadPage` | `RS` | A controller button | Radio / On Demand / Favorites |
+| `PadPage` | `RS` | A controller button | Radio / On Demand / Vehicle / Favorites |
 | `PadFavorite` | `Y` | A controller button, or `none` | Radio pages: add or remove a favorite |
 | `PadMove` | `X` | A controller button, or `none` | Radio pages: hold to move a station |
 | `PadPower` | `B` | A controller button, or `none` | Radio pages: the radio on or off |
@@ -322,7 +326,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `PadPrevEpisode` | `RB` | A controller button, or `none` | On Demand: previous episode |
 | `PadPlayPause` | `X` | A controller button, or `none` | On Demand: play or pause |
 | `PadSkipBack` | `B` | A controller button, or `none` | On Demand: skip back |
-| `PadSkipAhead` | `A` | A controller button, or `none` | On Demand: skip ahead |
+| `PadSkipAhead` | `A` | A controller button, or `none` | On Demand: skip ahead. Vehicle page: switch what is picked |
 | `KeyNextEpisode` | `Space` | A keyboard key, as for `Key`, or `Space`, `Enter`, `Backspace`, arrows (`Up`...), `PageUp`, `PageDown`, `Home`, `End`, `Delete` | On Demand: next episode |
 | `KeyPrevEpisode` | `Ctrl` | A keyboard key | On Demand: previous episode |
 | `KeyPlayPause` | `Shift` | A keyboard key | On Demand: play or pause |
@@ -332,6 +336,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `MuffleWorld` | `yes` | `yes`, `no` | Muffles the sounds around you while the wheel is open, as the game's own radio menu does. Only with `GameSpeed` below 100: the game muffles sound only in slow motion |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
 | `OnDemand` | `yes` | `yes`, `no` | The podcast page |
+| `VehicleControls` | `yes` | `yes`, `no` | The page after On Demand: engine, lights, windows, roof, hood and trunk of the vehicle you are in |
 | `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |
 | `EditStations` | `yes` | `yes`, `no` | Starring and moving stations on the wheel. `no`: mouse clicks go to the game |
 | `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |

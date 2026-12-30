@@ -292,4 +292,28 @@ inline Bytes picture(const Bytes& piece) {
     return out;
 }
 
+// How solid each pixel of an icon is, a byte a pixel. An icon is one piece in BC3, white with the shape in its alpha: 64
+// or 128 pixels a side, in the same tiles. Empty: it isn't one.
+inline Bytes icon(const Bytes& piece, int* side) {
+    static const uint8_t bits16[8] = {16, 32, 1, 2, 64, 4, 128, 8};
+    const int s = piece.size() == 4096 ? 64 : piece.size() == 16384 ? 128 : 0, n = s / 4;
+    if (!s) return {};
+    *side = s;
+    Bytes out(static_cast<size_t>(s) * s);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            int at = ((y >> 4) * (n >> 4) + (x >> 4)) << 8;
+            for (int b = 0; b < 8; ++b)
+                if (bits16[b] < 16 ? x & bits16[b] : y & bits16[b] >> 4) at |= 1 << b;
+            const uint8_t* p = &piece[static_cast<size_t>(at) * 16];
+            int a[8] = {p[0], p[1]};
+            for (int i = 2; i < 8; ++i)
+                a[i] = a[0] > a[1] ? ((8 - i) * a[0] + (i - 1) * a[1]) / 7 : i < 6 ? ((6 - i) * a[0] + (i - 1) * a[1]) / 5 : i == 6 ? 0 : 255;
+            uint64_t v = 0;
+            memcpy(&v, p + 2, 6);
+            for (int i = 0; i < 16; ++i) out[static_cast<size_t>(y * 4 + i / 4) * s + x * 4 + i % 4] = static_cast<uint8_t>(a[v >> 3 * i & 7]);
+        }
+    return out;
+}
+
 }  // namespace gametex

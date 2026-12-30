@@ -110,6 +110,27 @@ std::string fileOf(const Logo& l) {
     return name;
 }
 
+// The icons of the wheel's Vehicle page. Each is made into a badge like the logos: white on dark, and for what is
+// switched on dark on white.
+struct Icon {
+    const char* file;
+    uint64_t at;
+    uint32_t size, bytes, crc;
+    bool on;
+    bool hole = false;  // the shape is cut out of a disc
+};
+const Icon kIcon[] = {
+    {"car_engine.png", 0x0218CC500, 483, 4096, 0x81AF0133, false},    {"car_engine_on.png", 0x0218CC500, 483, 4096, 0x81AF0133, true},
+    {"car_lights.png", 0x009D6F800, 632, 4096, 0x81654795, false},    {"car_lights_on.png", 0x009D6F800, 632, 4096, 0x81654795, true},
+    {"car_lights_high.png", 0x02D145C00, 500, 4096, 0xCBB399A5, true}, {"car_lights_auto.png", 0x01CA38000, 709, 4096, 0x0F321F72, true},
+    {"car_cabin.png", 0x0275AD800, 932, 4096, 0xF1F2BDD8, false},     {"car_cabin_on.png", 0x025331800, 712, 4096, 0xB46849E0, true},
+    {"car_hazard.png", 0x01777A900, 833, 4096, 0xF974716E, false},    {"car_hazard_on.png", 0x00444B700, 617, 4096, 0xC6A3D1DA, true},
+    {"car_windows.png", 0x02F9B3300, 774, 16384, 0x3BCB2588, false},  {"car_windows_on.png", 0x02F9B3300, 774, 16384, 0x3BCB2588, true},
+    {"car_roof.png", 0x00137C600, 415, 4096, 0x0E594883, false},      {"car_roof_on.png", 0x00137C600, 415, 4096, 0x0E594883, true},
+    {"car_hood.png", 0x019E36500, 382, 4096, 0x5A5D81D7, false},      {"car_hood_on.png", 0x019E36500, 382, 4096, 0x5A5D81D7, true},
+    {"car_trunk.png", 0x00CD87C00, 997, 4096, 0xAA1EB6CB, false, true}, {"car_trunk_on.png", 0x00CD87C00, 997, 4096, 0xAA1EB6CB, true, true},
+};
+
 // ---- the game's folder -------------------------------------------------------------------------------------------
 
 constexpr wchar_t kTextures[] = L"data\\ttdb\\ui\\ttdb_ui.ttpf";
@@ -695,6 +716,47 @@ bool make(const Logo& l, const Pic& logo) {
     return ok & save("round", file, badge, true, rim);
 }
 
+// Writes those of the icon's four files that aren't there. False: one couldn't be written.
+bool makeIcon(const Icon& i, const Bytes& piece) {
+    constexpr int N = 256;
+    int s = 0;
+    Bytes a = gametex::icon(piece, &s);
+    if (a.empty()) return false;
+    if (i.hole)  // what is cut out of the disc, short of the disc's own edge
+        for (int y = 0; y < s; ++y)
+            for (int x = 0; x < s; ++x) {
+                uint8_t& v = a[static_cast<size_t>(y) * s + x];
+                v = std::hypot(x + 0.5f - s / 2.0f, y + 0.5f - s / 2.0f) < s * 0.44f ? static_cast<uint8_t>(255 - v) : 0;
+            }
+    int x0 = s, y0 = s, x1 = -1, y1 = -1;
+    for (int y = 0; y < s; ++y)
+        for (int x = 0; x < s; ++x)
+            if (a[static_cast<size_t>(y) * s + x] > 24) x0 = (std::min)(x0, x), x1 = (std::max)(x1, x), y0 = (std::min)(y0, y), y1 = (std::max)(y1, y);
+    if (x1 < x0) return false;
+    Pic shape(x1 - x0 + 1, y1 - y0 + 1, 1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) *shape.at(x - x0, y - y0) = a[static_cast<size_t>(y) * s + x];
+    const float grow = N * 0.56f / (std::max)(shape.w, shape.h);
+    shape = resize(shape, nearest(shape.w * grow), nearest(shape.h * grow), cubic, 2);
+    bool ok = true;
+    for (int set = 0; set < 4 && !ending(); ++set) {
+        if (!missing(kSets[set], i.file)) continue;
+        const bool round = set % 2 == 0, color = set < 2;
+        const float dark[3] = {color ? 32.0f : 0.0f, color ? 36.0f : 0.0f, color ? 43.0f : 0.0f};
+        Pic p(N, N, 3);
+        const int left = (N - shape.w) / 2, top = (N - shape.h) / 2;
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) {
+                const int sx = x - left, sy = y - top;
+                float t = sx < 0 || sy < 0 || sx >= shape.w || sy >= shape.h ? 0 : *shape.at(sx, sy) / 255;
+                if (i.on) t = 1 - t;
+                for (int k = 0; k < 3; ++k) p.at(x, y)[k] = dark[k] + (255 - dark[k]) * t;
+            }
+        ok &= save(kSets[set], i.file, p, round, 0.5f);
+    }
+    return ok;
+}
+
 // For The Vault Radio, if the game's loader won't unpack its logo: a plain badge with its name.
 bool makeVault(const Logo& l) {
     using namespace Gdiplus;
@@ -970,11 +1032,14 @@ void work() {
                 todo.push_back(&l);
                 break;
             }
-    if (todo.empty()) return;
+    std::vector<const Icon*> icons;
+    for (const Icon& i : kIcon)
+        if (std::any_of(std::begin(kSets), std::end(kSets), [&](const char* set) { return missing(set, i.file); })) icons.push_back(&i);
+    if (todo.empty() && icons.empty()) return;
     std::stable_partition(todo.begin(), todo.end(), [](const Logo* l) { return l->key != kVault; });  // last: it may have to wait
     std::wstring path;
     for (int tries = 0; (path = findTextures()).empty(); ++tries) {
-        if (tries == 0) say("logos: %d are missing, looking for the game's files", static_cast<int>(todo.size()));
+        if (tries == 0) say("logos: %d are missing, looking for the game's files", static_cast<int>(todo.size() + icons.size()));
         if (tries == 60) {
             say("logos: the game's data\\ttdb\\ui\\ttdb_ui.ttpf was not found, so stations without a logo show a number. Set "
                 "GameFolder in RadioWheel.ini to the game's folder, the one that has data in it, and start the game again");
@@ -985,7 +1050,7 @@ void work() {
     }
     char shown[MAX_PATH * 2] = "";
     WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, shown, sizeof shown - 1, nullptr, nullptr);
-    say("logos: making the %d that are missing from %.300s", static_cast<int>(todo.size()), shown);
+    say("logos: making the %d that are missing from %.300s", static_cast<int>(todo.size() + icons.size()), shown);
     const HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) {
         say("logos: that file can't be opened (error %lu)", GetLastError());
@@ -996,6 +1061,23 @@ void work() {
     for (const char* set : kSets) CreateDirectoryA((g_dir + "logos\\" + set).c_str(), nullptr);
     int other = 0, unwritten = 0, made = 0;
     const ULONGLONG since = GetTickCount64();
+    for (const Icon* i : icons) {  // first: they take no time
+        if (ending()) break;
+        LARGE_INTEGER at;
+        at.QuadPart = static_cast<LONGLONG>(i->at);
+        Bytes packed(i->size);
+        DWORD got = 0;
+        Bytes piece;
+        if (SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, packed.data(), i->size, &got, nullptr) && got == i->size)
+            piece = gametex::Inflate::run(packed.data(), packed.size(), i->bytes);
+        if (piece.empty() || crc(piece) != i->crc) {
+            ++other;
+            continue;
+        }
+        const bool ok = makeIcon(*i, piece);
+        if (ending()) break;
+        ++(ok ? made : unwritten);
+    }
     for (const Logo* l : todo) {
         if (ending()) break;
         bool ok = true;

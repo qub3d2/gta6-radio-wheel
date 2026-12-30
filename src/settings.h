@@ -56,7 +56,7 @@ const Number kNumber[kNumbers] = {
 enum SwitchId {
     kRound, kColor, kShowStation, kShowTitle, kShowArtist, kStationCaps, kTitleCaps, kArtistCaps, kArtistFirst,
     kPadCombo, kFilter, kOnFoot, kOnDemand, kHints, kQuickTap, kRemember, kStars, kEdit, kOpenFavorites,
-    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kColorPrompts, kCoverFlip, kMuffle, kSwitches
+    kSeekBar, kSeekScale, kBlur, kSounds, kBack, kColorPrompts, kCoverFlip, kMuffle, kCarPageOn, kSwitches
 };
 struct Switch {
     const char* key;
@@ -93,6 +93,7 @@ const Switch kSwitch[kSwitches] = {
     {"ColorPrompts", kControls, "yes", "no", false, "Colored Button Prompts", "The controller's face buttons in their own colors. Off: black and white, in the text's color"},
     {"CoverWhiteOnBlack", kLogos, "yes", "no", false, "White on Black Covers", "Spotify's album covers with Color Logos off. On: light parts black, dark parts white. Off: the other way around."},
     {"MuffleWorld", kFxPage, "yes", "no", true, "Muffle the World", "Muffles the sounds around you while the wheel is open, as the game's own radio menu does. Only with Game Speed below 100"},
+    {"VehicleControls", kWheel, "yes", "no", true, "Vehicle Controls", "The page after On Demand: engine, lights, windows, roof, hood and trunk of the vehicle you are in"},
 };
 
 // What a preset (a saved one: mods\RadioWheel\looks\<name>.ini, section [Look]) holds: how the wheel looks, not how it works.
