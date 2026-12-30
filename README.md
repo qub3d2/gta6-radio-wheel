@@ -193,8 +193,8 @@ The translations are in [lang.h](src/lang.h). If one reads badly, or you'd like 
 | Preset | What it is |
 |---|---|
 | Default | The wheel as it comes |
-| Round Color Logos, Square Color Logos | The defaults with those logos |
-| Round Two-Tone Logos, Square Two-Tone Logos | The defaults with the black and white logos |
+| Round Color Logos, Square Color Logos | The defaults with those logos, and the other stations a little more solid |
+| Round Two-Tone Logos, Square Two-Tone Logos | The same with the black and white logos |
 | GTA V | Close to GTA V's wheel as far as these settings go: round two-tone logos, white ring, artist in capitals above the title, with seek bars |
 | GTA V, No Seek Bars | The same without seek bars |
 
@@ -221,12 +221,12 @@ All of this is in `mods\RadioWheel\stations.txt`, one line for each station. You
 | `LogoShape` | `round` | `round`, `square` | Shape of the logos |
 | `LogoColor` | `color` | `color`, `bw` | Logos in color, or in black and white |
 | `CoverWhiteOnBlack` | `no` | `yes`, `no` | *White on Black Covers* in the menus: Spotify's album covers with `LogoColor=bw`. `no`: light parts white, dark parts black. `yes`: the other way around |
-| `UnselectedOpacity` | 35 | 0 to 100 | How solid the other stations' logos are |
+| `UnselectedOpacity` | 25 | 0 to 100 | How solid the other stations' logos are |
 | `SelectedOpacity` | 100 | 0 to 100 | How solid the selected station's logo is |
 | `UnselectedSize` | 100 | 50 to 150 | Size of the other stations' logos |
-| `SelectedSize` | 100 | 50 to 200 | Size of the selected station's logo |
+| `SelectedSize` | 105 | 50 to 200 | Size of the selected station's logo |
 | `LogoSize` | 100 | 50 to 200 | Size of every logo. The wheel keeps its size, so smaller logos have more room between them |
-| `ShowStars` | `yes` | `yes`, `no` | A star on your favorite stations |
+| `ShowStars` | `no` | `yes`, `no` | A star on your favorite stations |
 
 ### Selection ring
 
@@ -250,24 +250,24 @@ Vice City FM=FF5FA8
 | `Font` | `game` | `game`, a file in `RadioWheel\fonts`, or a font installed in Windows | Font of all the text. See [Fonts](#fonts) |
 | `TextColor` | `white` | Same as `RingColor` | Color of all the text. `station`: the selected station's own color |
 | `ControlsAlign` | `right` | `left`, `center`, `right` | Where the lines of controls go: the bottom left or bottom right corner of the screen, or centered under the wheel |
-| `ControlsSize` | 100 | 50 to 200 | Size of the controls listed on screen |
-| `ColorPrompts` | `yes` | `yes`, `no` | The controller's face buttons in their own colors, or black and white |
+| `ControlsSize` | 90 | 50 to 200 | Size of the controls listed on screen |
+| `ColorPrompts` | `no` | `yes`, `no` | The controller's face buttons in their own colors, or black and white |
 | `PadStyle` | `auto` | `auto`, `xbox`, `playstation`, `keyboard` | The buttons drawn in the controls. `xbox`, `playstation`: always that controller's buttons, also while the keyboard is used. `keyboard`: keys and mouse buttons, also while a controller is used. `auto` goes by what you use: keys while the wheel is opened with the keyboard, PlayStation buttons for a DualShock or DualSense, and Xbox buttons for every other controller. It changes by itself when you pick up another one |
 | `ShowStation` | `yes` | `yes`, `no` | Show the station's name in the middle |
 | `ShowTitle` | `yes` | `yes`, `no` | Show the song's title in the middle |
 | `ShowArtist` | `yes` | `yes`, `no` | Show the artist (or the show, on talk radio) in the middle |
-| `StationCase` | `caps` | `caps`, `normal` | `STATION NAME` or `Station Name` |
+| `StationCase` | `normal` | `caps`, `normal` | `STATION NAME` or `Station Name` |
 | `TitleCase` | `normal` | `caps`, `normal` | `SONG TITLE` or `Song Title` |
 | `ArtistCase` | `caps` | `caps`, `normal` | `ARTIST` or `Artist` |
 | `ArtistFirst` | `yes` | `yes`, `no` | Artist above the title, as in GTA V |
-| `TextEffect` | `outline` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. The controls listed on screen keep the plain outline. Replaces `TextOutline`, which is read once to set this |
-| `TextEffectColor` | `auto` | Same as `RingColor`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text. `station`: the selected station's own color |
+| `TextEffect` | `outline+shadow` | `none`, `outline`, `shadow`, `glow`, `outline+shadow`, `outline+glow` | What goes around the text: an outline, a drop shadow, a glow. The controls listed on screen keep the plain outline. Replaces `TextOutline`, which is read once to set this |
+| `TextEffectColor` | `black` | Same as `RingColor`, or `auto` | Color of the outline, shadow or glow. `auto`: black, or white around dark text. `station`: the selected station's own color |
 | `TextSize` | 90 | 50 to 200 | Size of the text |
-| `StationTextSize` | 100 | 50 to 200 | Size of the station's name, in percent of `TextSize` |
+| `StationTextSize` | 80 | 50 to 200 | Size of the station's name, in percent of `TextSize` |
 | `TitleTextSize` | 100 | 50 to 200 | Size of the song's title, in percent of `TextSize` |
 | `ArtistTextSize` | 100 | 50 to 200 | Size of the artist, in percent of `TextSize` |
 | `TextSpacing` | 100 | 80 to 200 | Distance between the lines |
-| `TextOpacity` | 75 | 0 to 100 | How solid the text is |
+| `TextOpacity` | 85 | 0 to 100 | How solid the text is |
 
 #### Fonts
 
@@ -281,13 +281,13 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 |---|---|---|---|
 | `ShowSeekBar` | `yes` | `yes`, `no` | The seek bars: how far into its song the selected station is, and the song's length (Custom's from the Custom Radio mod, Spotify's from Windows' media controls), and the one on the podcast page |
 | `SeekBarColor` | `station` | Same as `RingColor` | Color of the seek bars. `station`: the station's own color |
-| `SeekBarSize` | 100 | 50 to 200 | Size of the seek bars and their times |
-| `SeekBarLength` | 100 | 50 to 200 | How long the seek bars are. Their height stays as `SeekBarSize` sets it |
-| `SeekBarShape` | `rectangle` | `rectangle`, `rounded`, `round` | The seek bars' ends: square, rounded corners, or fully round |
-| `SeekBarEffect` | `outline` | Same as `TextEffect` | What goes around the seek bars: an outline, a drop shadow, a glow |
-| `SeekBarOpacity` | 75 | 0 to 100 | How solid the seek bars and their times are. Text Opacity doesn't count for them |
-| `SeekBarTextSize` | 100 | 50 to 200 | Size of the times beside the seek bars |
-| `SeekBarScale` | `yes` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |
+| `SeekBarSize` | 85 | 50 to 200 | Size of the seek bars and their times |
+| `SeekBarLength` | 85 | 50 to 200 | How long the seek bars are. Their height stays as `SeekBarSize` sets it |
+| `SeekBarShape` | `round` | `rectangle`, `rounded`, `round` | The seek bars' ends: square, rounded corners, or fully round |
+| `SeekBarEffect` | `outline+shadow` | Same as `TextEffect` | What goes around the seek bars: an outline, a drop shadow, a glow |
+| `SeekBarOpacity` | 70 | 0 to 100 | How solid the seek bars and their times are. Text Opacity doesn't count for them |
+| `SeekBarTextSize` | 60 | 50 to 200 | Size of the times beside the seek bars |
+| `SeekBarScale` | `no` | `yes`, `no` | `yes`: the seek bars grow and shrink with `TextSize` too. `no`: only `SeekBarSize` counts |
 
 ### Wheel and controls
 
@@ -311,7 +311,7 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `KeyPrevEpisode` | `Ctrl` | A keyboard key | On Demand: previous episode |
 | `KeyPlayPause` | `Shift` | A keyboard key | On Demand: play or pause |
 | `Filter` | `yes` | `yes`, `no` | The look of the game's Focus mode while the wheel is open |
-| `Blur` | `no` | `yes`, `no` | Blurs the game behind the wheel, as the game's own radio menu does |
+| `Blur` | `yes` | `yes`, `no` | Blurs the game behind the wheel, as the game's own radio menu does |
 | `MenuSounds` | `yes` | `yes`, `no` | The game's own radio menu sounds: a click on opening and closing, a tap as the highlight moves |
 | `MuffleWorld` | `yes` | `yes`, `no` | Muffles the sounds around you while the wheel is open, as the game's own radio menu does. Only with `GameSpeed` below 100: the game muffles sound only in slow motion |
 | `OnFoot` | `yes` | `yes`, `no` | Open the wheel on foot while you listen to the radio on headphones |
@@ -319,26 +319,26 @@ Only TrueType fonts work, so most `.otf` files don't. Characters that a font doe
 | `RememberPodcasts` | `yes` | `yes`, `no` | Keep your place in each episode after the game is closed |
 | `EditStations` | `yes` | `yes`, `no` | Starring and moving stations on the wheel. `no`: mouse clicks go to the game |
 | `OpenFavorites` | `no` | `yes`, `no` | Open the wheel on your favorites |
-| `QuickTap` | `yes` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
+| `QuickTap` | `no` | `yes`, `no` | Tap the wheel key to go back to the station before this one |
 | `ShowControls` | `yes` | `yes`, `no` | The controls listed on screen, with the Custom Radio keys when Custom is picked and the episode keys on the podcast page. `ControlsAlign` under [Text](#text) says where |
-| `WheelSize` | 110 | 60 to 115 | Size of the whole wheel without its text |
+| `WheelSize` | 100 | 60 to 115 | Size of the whole wheel without its text |
 | `WheelX` | 50 | 25 to 75 | Where the middle is, from the left of the screen. 50: centered |
 | `WheelY` | 47 | 30 to 70 | Where the middle is, from the top of the screen |
 | `WheelShape` | `circle` | `circle`, `rounded`, `square` | The line the stations sit on: a circle, a square with rounded corners, or a square. On the square a station sits in each corner, with straight rows between them. The background takes the same shape |
 | `StationSpacing` | 100 | 50 to 150 | How far the stations are from each other. The logos keep their size, so the wheel grows and shrinks with it; set low, they overlap |
-| `WheelBackground` | `yes` | `yes`, `no` | A see-through shape behind the wheel, so the logos and text read on any scene |
-| `WheelBackgroundColor` | `black` | Same as `RingColor` | Color of the background. `station`: the selected station's own color |
+| `WheelBackground` | `no` | `yes`, `no` | A see-through shape behind the wheel, so the logos and text read on any scene |
+| `WheelBackgroundColor` | `station` | Same as `RingColor` | Color of the background. `station`: the selected station's own color |
 | `WheelBackgroundOpacity` | 40 | 0 to 100 | How solid the background is |
 | `WheelBackgroundSize` | 100 | 80 to 150 | How far the background reaches past the logos |
 | `WheelBorderColor` | `white` | Same as `RingColor` | Color of the line around the background. `station`: the selected station's own color |
-| `WheelBorderOpacity` | 25 | 0 to 100 | How solid that line is. 0: no border |
-| `WheelBorderWidth` | 100 | 50 to 400 | How thick that line is |
+| `WheelBorderOpacity` | 100 | 0 to 100 | How solid that line is. 0: no border |
+| `WheelBorderWidth` | 125 | 50 to 400 | How thick that line is |
 | `BackgroundDim` | 0 | 0 to 90 | How much the game darkens behind the wheel |
 | `FadeTime` | 0 | 0 to 500 | How long the wheel takes to fade in, in milliseconds. 0: it appears at once |
 | `PadHoldTime` | 250 | 0 to 1000 | How long the controller button is held before the wheel opens, in milliseconds. 0: at once. A shorter press is a tap: back to the station before |
-| `GameSpeed` | 100 | 10 to 100 | Slow motion while the wheel is open. 100: off |
-| `FilterStrength` | 90 | 10 to 100 | How strong the screen filter is |
-| `BlurStrength` | 100 | 10 to 100 | How strong the blur is |
+| `GameSpeed` | 50 | 10 to 100 | Slow motion while the wheel is open. 100: off |
+| `FilterStrength` | 50 | 10 to 100 | How strong the screen filter is |
+| `BlurStrength` | 30 | 10 to 100 | How strong the blur is |
 | `SkipLength` | 15 | 5 to 60 | How far one skip goes back or forward, in seconds |
 
 Controller buttons are `A`, `B`, `X`, `Y`, `LB`, `RB`, `LS`, `RS` (the sticks, clicked), `Back`, `Start` and the D-pad's `Up`, `Down`, `Left` and `Right`. Each button can only do one thing, except that `PadFavorite`, `PadMove` and `PadPower` can be the same as the podcast buttons; if one is used twice, or a name isn't known, all of them stay at their defaults and `RadioWheel.log` says why. The same goes for the three keys. Skipping on the keyboard stays on the mouse buttons.
@@ -361,7 +361,6 @@ Look in `RadioWheel.log`, next to the plugin, first.
 | The wheel doesn't open | You need to be in a vehicle with a radio, or on foot with the radio playing on headphones. |
 | The controller does nothing | Check `PadCombo=yes`, and that `RadioWheel.log` doesn't say the game's input table isn't build 1.0.2.1's. Holding LB (`PadComboHold`) first leaves D-pad Left to the game on purpose. |
 | Stations don't switch | The log says whether the radio code matches build 1.0.2.1. |
-| The game feels wrong after using slow motion | A known problem with `GameSpeed` below 100: movement, camera or frame rate can stay off until a restart. Set it back to 100 and restart the game. |
 | Settings aren't in Kerosene | `ViceHook.log` has lines starting with `addon`: the wheel has to be in the same folder as `Kerosene.asi`, and switched on under Settings > Advanced > Addon Settings. |
 | The camera turns while the wheel is open | `RadioWheel.log` says whether a raw mouse input window was found. See [Other layers and Kerosene](#other-layers-and-kerosene). |
 | Settings aren't in Menyoo | Check that `RadioWheelMenu.dll` is in `menyooStuff/plugins`, then use Menyoo's Reload Plugins. |

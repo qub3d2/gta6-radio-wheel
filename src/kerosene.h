@@ -151,9 +151,9 @@ void refresh() {
     for (int i = 0; i < kNumbers; ++i) api->item_set_int(ctx, numberRow[i], numberNow(i));
     for (ColorRow& r : colorRow) colorShow(r);
     api->item_set_list(ctx, fontRow, fontNow());
-    api->item_set_list(ctx, effectRow, effectIndex(get("TextEffect", "outline")));
-    api->item_set_list(ctx, seekEffectRow, effectIndex(get("SeekBarEffect", "outline")));
-    api->item_set_list(ctx, seekShapeRow, shapeIndex(get("SeekBarShape", "rectangle")));
+    api->item_set_list(ctx, effectRow, effectIndex(get("TextEffect", lookTextDef("TextEffect"))));
+    api->item_set_list(ctx, seekEffectRow, effectIndex(get("SeekBarEffect", lookTextDef("SeekBarEffect"))));
+    api->item_set_list(ctx, seekShapeRow, shapeIndex(get("SeekBarShape", lookTextDef("SeekBarShape"))));
     api->item_set_list(ctx, wheelShapeRow, wheelShapeIndex(get("WheelShape", "circle")));
     api->item_set_list(ctx, keyRow, indexOf(kKeys, get("Key", "Z"), 0));
     api->item_set_list(ctx, comboRow, comboNow());
@@ -444,11 +444,11 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     padStyleNames = trAll(kPadStyles, kPadStyleCount);
     comboNames = trAll(kComboNames, 8);
     effectRow = a->add_list(c, pages[kText], tr("Text Effect"), tr("What goes around the text, so it reads on any background: an outline, a drop shadow, a glow."),
-                            effectNames.data(), kEffectCount, effectIndex(get("TextEffect", "outline")), onEffect, nullptr);
+                            effectNames.data(), kEffectCount, effectIndex(get("TextEffect", lookTextDef("TextEffect"))), onEffect, nullptr);
     seekShapeRow = a->add_list(c, pages[kSeek], tr("Seek Bar Shape"), tr("The seek bars' ends: square, with rounded corners, or fully round."),
-                               shapeNames.data(), kShapeCount, shapeIndex(get("SeekBarShape", "rectangle")), onSeekShape, nullptr);
+                               shapeNames.data(), kShapeCount, shapeIndex(get("SeekBarShape", lookTextDef("SeekBarShape"))), onSeekShape, nullptr);
     seekEffectRow = a->add_list(c, pages[kSeek], tr("Seek Bar Effect"), tr("What goes around the seek bars, so they read on any background: an outline, a drop shadow, a glow."),
-                                effectNames.data(), kEffectCount, effectIndex(get("SeekBarEffect", "outline")), onSeekEffect, nullptr);
+                                effectNames.data(), kEffectCount, effectIndex(get("SeekBarEffect", lookTextDef("SeekBarEffect"))), onSeekEffect, nullptr);
     wheelShapeRow = a->add_list(c, pages[kWheel], tr("Wheel Shape"), tr("The line the stations sit on: a circle, a square with rounded corners, or a square. The background takes the same shape."),
                                 wheelShapeNames.data(), kWheelShapeCount, wheelShapeIndex(get("WheelShape", "circle")), onWheelShape, nullptr);
     fonts = {"game", "Arial", "Arial Black", "Bahnschrift", "Comic Sans MS", "Courier New", "Georgia", "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"};
