@@ -15,6 +15,10 @@ It is a [ViceHook](https://github.com/0x000NULL/vicehook) plugin, made for the X
 - ⭐ **Star this project** with the Star button at the top of this page.
 - 👍 **Like it on PortWatch**, on [the Radio Wheel page](https://portwatch-vi.xyz/mods/#radio-wheel).
 
+**Want to support the work?** The wheel is free, and tips on Ko-fi help me keep making it.
+
+[<img src="https://storage.ko-fi.com/cdn/kofi3.png?v=6" alt="Support me on Ko-fi" height="36">](https://ko-fi.com/qub3d2)
+
 **Tried it on your build?** Say whether it works with the **Did it work?** button on [PortWatch](https://portwatch-vi.xyz/mods/#radio-wheel), also when it does. That shows everyone which builds it runs on. More under [Compatibility](#compatibility).
 
 **Found a bug?** Please [report it](../../issues) as soon as you find it. Say which build and version you use, what you did and what you saw, and add `RadioWheel.log` from your `mods` folder on PC.
